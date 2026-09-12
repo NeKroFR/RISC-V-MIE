@@ -1,0 +1,79 @@
+// mie_pkg — shared constants for the Memory Integrity Enforcement continuation.
+// Centralizes trap causes, custom CSR addresses, and small helpers reused across
+// PMP/KTRR/PAC today and MTE/EMTE/APRR/SPRR/GXF as they land. See devdocs/CONVENTIONS.md
+// for the authoritative tables this package mirrors.
+package mie_pkg;
+
+    // Trap causes (existing + reserved custom range 24-31)
+    localparam logic [4:0] CAUSE_INSTR_MISALIGN = 5'd0; // instruction-address-misaligned (audit F9)
+    localparam logic [4:0] CAUSE_IFETCH = 5'd1;
+    localparam logic [4:0] CAUSE_ILLEGAL = 5'd2;
+    localparam logic [4:0] CAUSE_EBREAK = 5'd3;
+    localparam logic [4:0] CAUSE_LOAD_MISALIGN = 5'd4;  // load-address-misaligned (audit F8)
+    localparam logic [4:0] CAUSE_LOAD = 5'd5;
+    localparam logic [4:0] CAUSE_STORE_MISALIGN = 5'd6; // store-address-misaligned (audit F8)
+    localparam logic [4:0] CAUSE_STORE = 5'd7;
+    localparam logic [4:0] CAUSE_ECALL_U = 5'd8;
+    localparam logic [4:0] CAUSE_ECALL_M = 5'd11;
+    localparam logic [4:0] CAUSE_PAC = 5'd18;
+    localparam logic [4:0] CAUSE_KTRR = 5'd24;
+    localparam logic [4:0] CAUSE_MTE = 5'd25;   // MTE/EMTE synchronous tag fault (Phase 2)
+    localparam logic [4:0] CAUSE_PERM = 5'd26;  // APRR/SPRR permission-overlay fault (Phase 3/4)
+    localparam logic [4:0] CAUSE_GXF_DOUBLE = 5'd27; // nested guarded exception (Phase 6, terminal)
+
+    // Custom machine CSR addresses (free space 0x7CB-0x7FF)
+    localparam logic [11:0] CSR_MTE_CTRL = 12'h7CB;
+    localparam logic [11:0] CSR_MTE_SEED = 12'h7CC;
+    localparam logic [11:0] CSR_MTE_STATUS = 12'h7CD;
+    localparam logic [11:0] CSR_MTE_FAULT_ADDR = 12'h7CE;
+    localparam logic [11:0] CSR_APRR = 12'h7CF;
+    localparam logic [11:0] CSR_SPRR = 12'h7D0;
+    localparam logic [11:0] CSR_GXF_VEC = 12'h7D1;
+    localparam logic [11:0] CSR_GXF_RET = 12'h7D2;
+    localparam logic [11:0] CSR_GXF_CTRL = 12'h7D3;
+    // Phase 6 (GXF guarded exceptions): guarded trap vector + saved EPC/cause/tval.
+    localparam logic [11:0] CSR_GXF_TVEC = 12'h7D4;
+    localparam logic [11:0] CSR_GXF_EPC = 12'h7D5;
+    localparam logic [11:0] CSR_GXF_CAUSE = 12'h7D6;
+    localparam logic [11:0] CSR_GXF_TVAL = 12'h7D7;
+
+    // MTE pointer tag: bits [27:24] of a DMEM pointer (slack in the fixed memory map,
+    // see devdocs/CONVENTIONS.md "Memory map"). Stripped before decode when MTE is enabled.
+    localparam logic [31:0] MTE_TAG_MASK = 32'h0F00_0000;
+
+    // Half-open range check: base <= a < limit. Used by KTRR.
+    function automatic logic range_hit(input logic [31:0] a, input logic [31:0] base, input logic [31:0] limit);
+        return (a >= base) && (a < limit);
+    endfunction
+
+    // CSR addresses this core recognizes; anything else traps illegal (audit F11) instead of
+    // reading 0 / swallowing the write, so absent optional CSRs (counters, triggers) can't
+    // masquerade as present. Includes the mandatory M-mode CSRs whose value is fixed 0 here
+    // (misa, mie, mip, m*id) -- those must read 0, not trap. Mirror the csr_unit read mux.
+    function automatic logic is_known_csr(input logic [11:0] addr);
+        return (addr == 12'h300) || (addr == 12'h301)      // mstatus, misa
+             || (addr == 12'h304) || (addr == 12'h305)      // mie, mtvec
+             || (addr >= 12'h340 && addr <= 12'h344)         // mscratch, mepc, mcause, mtval, mip
+             || (addr == 12'h3A0)                            // pmpcfg0
+             || (addr >= 12'h3B0 && addr <= 12'h3B3)         // pmpaddr0-3
+             || (addr >= 12'h7C0 && addr <= 12'h7D7)         // PAC/KTRR/MTE/APRR/SPRR/GXF block
+             || (addr >= 12'hF11 && addr <= 12'hF14);        // mvendorid, marchid, mimpid, mhartid
+    endfunction
+
+    // GXF (Phase 5): the guarded-only CSR set -- normally M-mode-accessible, but once
+    // gxf_ctrl.PROTECT is set, access from outside a guarded context (G=0) is illegal.
+    // Includes the PMP base and mte_seed, not just the overlays, so a post-PROTECT kernel
+    // can't rewrite an unlocked PMP entry or reseed the tag RNG (audit F3).
+    function automatic logic is_guarded_csr(input logic [11:0] addr);
+        return (addr >= 12'h7C0 && addr <= 12'h7C7)  // PAC keys
+             || (addr == 12'h7CA)                     // ktrr_lock
+             || (addr == 12'h3A0)                     // pmpcfg0
+             || (addr >= 12'h3B0 && addr <= 12'h3B3)  // pmpaddr0-3
+             || (addr == CSR_MTE_CTRL)
+             || (addr == CSR_MTE_SEED)
+             || (addr == CSR_APRR)
+             || (addr == CSR_SPRR)
+             || (addr >= CSR_GXF_TVEC && addr <= CSR_GXF_TVAL); // guarded trap CSRs (Phase 6)
+    endfunction
+
+endpackage

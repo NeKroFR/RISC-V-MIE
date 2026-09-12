@@ -52,6 +52,8 @@ int main(int argc, char** argv) {
         cycles++;
     }
 
+    printf("[BENCH] cycles=%lld\n", cycles);
+
     delete top;
     return 0;
 }

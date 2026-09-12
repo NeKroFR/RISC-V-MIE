@@ -1,4 +1,6 @@
-module riscv_cpu (
+module riscv_cpu
+    import mie_pkg::*;
+(
     input logic clk,
     input logic reset,
     output logic [31:0] pc,
@@ -12,7 +14,7 @@ module riscv_cpu (
     logic [31:0] rd1, rd2, imm_ext, src_b, alu_result;
     logic [4:0] alu_ctrl;
     logic reg_write, alu_src, zero, branch, jump, jalr, is_store;
-    logic [2:0] result_src;
+    logic [3:0] result_src;
     logic taken;
     logic [31:0] result;
     logic [31:0] load_val;
@@ -43,6 +45,27 @@ module riscv_cpu (
     logic        ktrr_locked;
     logic        ktrr_fault;
 
+    // APRR
+    logic [31:0] aprr;
+    logic        perm_overlay;
+
+    // SPRR
+    logic [31:0] sprr;
+
+    // GXF
+    logic        is_genter, is_gexit, is_gret;
+    logic        gxf_g, gxf_gt, gxf_protect;
+    logic        gxf_illegal;
+
+    // MTE
+    logic        is_irg, is_stg, is_ldg;
+    logic [31:0] mte_ctrl;
+    logic [31:0] mte_seed_reg;
+    logic        mte_seed_we;
+    logic        tag_async_set, tag_sync_fault, tag_is_store;
+    logic [3:0]  mem_tag, rand_tag;
+    logic [31:0] irg_result, ldg_result;
+
     // PAC / QARMA
     logic        is_pac;
     logic        is_aut;
@@ -53,15 +76,22 @@ module riscv_cpu (
     logic [31:0] rd3;                  // reg[rd] readback for AUT comparison
     logic        pac_auth_fail;
 
+    // M-extension (iterative, on the stall path)
+    logic        is_muldiv;
+    logic        muldiv_start, muldiv_valid, muldiv_busy;
+    logic [31:0] muldiv_result;
+    assign muldiv_start = is_muldiv & ~muldiv_busy;
+
     assign is_aut       = is_pac & instr[25];   // funct7[0]: 0=sign, 1=auth
     assign pac_is_da    = instr[12];            // funct3[0]: 0=IA key, 1=DA key
     assign pac_key_selected = pac_is_da ? pac_da_key : pac_ia_key;
     assign qarma_start  = is_pac & ~qarma_busy;
     assign pac_auth_fail = is_aut & qarma_valid & (qarma_result[31:0] != rd3);
 
-    // Stall the whole pipeline while QARMA is running
+    // Stall the whole pipeline while a multi-cycle unit is running (QARMA for PAC,
+    // muldiv_unit for RV32M).
     logic stall;
-    assign stall = is_pac & ~qarma_valid;
+    assign stall = (is_pac & ~qarma_valid) | (is_muldiv & ~muldiv_valid);
 
     // PC
     assign pc_plus4 = pc + 4;
@@ -112,56 +142,199 @@ module riscv_cpu (
         .is_mret(is_mret),
         .is_csr(is_csr),
         .is_pac(is_pac),
+        .is_muldiv(is_muldiv),
+        .is_irg(is_irg),
+        .is_stg(is_stg),
+        .is_ldg(is_ldg),
+        .is_genter(is_genter),
+        .is_gexit(is_gexit),
+        .is_gret(is_gret),
         .priv_mode(priv_mode)
     );
 
+    // GXF: a guarded-only CSR touched from outside a guarded context (once PROTECT is
+    // set), gexit while not guarded, gret outside a guarded-trap context, or a nested
+    // (G=1) genter, is illegal(2). genter's M-mode gate is in controller.sv. When G=1 an
+    // illegal here becomes a guarded exception (routed to gxf_tvec, not the kernel).
+    assign gxf_illegal = (is_gexit & ~gxf_g)
+                        | (is_gret  & ~gxf_gt)
+                        | (is_genter & gxf_g)
+                        | (is_csr & gxf_protect & ~gxf_g & is_guarded_csr(instr[31:20]));
+
+    // Access to a CSR this core does not implement is illegal(2), not a silent read-0 /
+    // swallowed-write (audit F11) -- otherwise absent registers (misa, mie/mip, counters,
+    // triggers) would masquerade as present.
+    logic csr_unimpl;
+    assign csr_unimpl = is_csr & ~is_known_csr(instr[31:20]);
+
     assign is_load = (instr[6:0] == 7'b0000011);
+
+    // Effective data address: alu_result with the MTE pointer tag stripped when enabled.
+    // Identity at reset (mte_ctrl=0), and no address in the fixed memory map sets [27:24].
+    logic mte_en;
+    logic [31:0] data_addr_eff;
+    assign mte_en = mte_ctrl[0];
+    assign data_addr_eff = mte_en ? (alu_result & ~mie_pkg::MTE_TAG_MASK) : alu_result;
+
+    // A2: STG recolors a granule -- like a store, it must have write permission to it (ARM
+    // MTE requires write access for a tag store). Route STG through PMP's write check exactly
+    // when it would commit a tag write (STG_EN set, target in DMEM); a denial faults (store /
+    // overlay) and the ~trap_taken gate in mte_unit suppresses the recolor. STG stays U-legal;
+    // its authority now equals a store's (M-mode still ignores RWX on unlocked entries).
+    logic stg_wr;
+    assign stg_wr = is_stg & mte_ctrl[3] & (data_addr_eff[31:16] == 16'h8000);
+
+    mte_unit mte (
+        .clk(clk),
+        .reset(reset),
+        .en(mte_ctrl[0]),
+        .sync(mte_ctrl[1]),
+        .strict(mte_ctrl[2]),
+        .stg_en(mte_ctrl[3]),
+        .seed(mte_seed_reg),
+        .seed_we(mte_seed_we),
+        .data_addr_eff(data_addr_eff),
+        .ptr_tag(alu_result[27:24]),
+        .is_load(is_load),
+        .is_store(is_store),
+        .is_stg(is_stg),
+        .is_ldg(is_ldg),
+        .is_irg(is_irg),
+        .stall(stall),
+        .trap_taken(trap_taken),
+        .tag_sync_fault(tag_sync_fault),
+        .tag_async_set(tag_async_set),
+        .mem_tag(mem_tag),
+        .rand_tag(rand_tag)
+    );
+    assign tag_is_store = is_store;
+    assign irg_result = (alu_result & ~mie_pkg::MTE_TAG_MASK) | {4'b0, rand_tag, 24'b0};
+    assign ldg_result = (alu_result & ~mie_pkg::MTE_TAG_MASK) | {4'b0, mem_tag, 24'b0};
 
     pmp_unit pmp (
         .pmpcfg0(pmpcfg0),
         .pmpaddr(pmpaddr),
         .priv_mode(priv_mode),
         .pc(pc),
-        .data_addr(alu_result),
+        .data_addr(data_addr_eff),
         .data_read(is_load),
-        .data_write(is_store),
+        .data_write(is_store | stg_wr),   // A2: STG needs write permission to the granule
+        .aprr_mask(aprr[11:0]),
+        .sprr_lut(sprr[23:0]),
+        .sprr_en(sprr[31]),
         .pmp_instr_fault(pmp_instr_fault),
         .pmp_load_fault(pmp_load_fault),
-        .pmp_store_fault(pmp_store_fault)
+        .pmp_store_fault(pmp_store_fault),
+        .perm_overlay(perm_overlay)
     );
 
     // KTRR fault: stores to locked region (priority resolved in fault merge)
-    assign ktrr_fault = ktrr_locked & is_store
-                      & (alu_result >= ktrr_base)
-                      & (alu_result < ktrr_limit);
+    assign ktrr_fault = ktrr_locked & is_store & range_hit(data_addr_eff, ktrr_base, ktrr_limit);
 
-    // Fault merge: instr_fault > controller trap > PAC auth fail > ktrr_fault > load_fault > store_fault
+    // Address-alignment and fetch-region checks (audit F8/F9/F12).
+    logic        load_misaligned, store_misaligned, instr_addr_misaligned, fetch_region_fault;
+    logic        exc_valid;   // an exception fired; distinct from cause value (cause 0 is valid)
+    logic [1:0]  data_alo;
+    assign data_alo = data_addr_eff[1:0];
     always_comb begin
-        if (pmp_instr_fault)
-            trap_cause_merged = 5'd1;
-        else if (trap_cause != 0)
-            trap_cause_merged = {1'b0, trap_cause};
-        else if (pac_auth_fail)
-            trap_cause_merged = 5'd18;
-        else if (ktrr_fault)
-            trap_cause_merged = 5'd24;
-        else if (pmp_load_fault)
-            trap_cause_merged = 5'd5;
-        else if (pmp_store_fault)
-            trap_cause_merged = 5'd7;
-        else
+        // A load/store must be naturally aligned to its width (F8): half on a 2-byte boundary,
+        // word on a 4-byte boundary; a byte is always aligned. Otherwise trap 4 (load) / 6
+        // (store) rather than silently returning/writing the wrong aligned word.
+        load_misaligned  = 1'b0;
+        store_misaligned = 1'b0;
+        if (is_load) begin
+            case (instr[14:12])
+                3'b001, 3'b101: load_misaligned = data_alo[0]; // lh/lhu
+                3'b010:         load_misaligned = |data_alo;   // lw
+                default: ;                                     // lb/lbu
+            endcase
+        end
+        if (is_store) begin
+            case (instr[14:12])
+                3'b001: store_misaligned = data_alo[0];        // sh
+                3'b010: store_misaligned = |data_alo;          // sw
+                default: ;                                     // sb
+            endcase
+        end
+    end
+    // RV32IM has IALIGN=32, so a taken jump/branch to a non-4-byte target is
+    // instruction-address-misaligned (F9). Only bit 1 can offend (imms are even, jalr clears
+    // bit 0), but check both for generality.
+    assign instr_addr_misaligned = pc_src & (pc_target[1:0] != 2'b00);
+    // Instruction fetch outside IMEM (0x0000_xxxx): no code lives elsewhere in this Harvard
+    // map, so treat it as an instruction access fault instead of silently aliasing IMEM (F12).
+    assign fetch_region_fault = (pc[31:16] != 16'h0000);
+
+    // Named fault-tier conditions, highest to lowest priority, and the cumulative "some
+    // higher tier is asserted" chain. Single source of truth for both the priority merge
+    // below and its full-ladder SVA (audit B2), so the two can't drift.
+    logic f_ifetch, f_imis, f_ctrl, f_pac, f_lmis, f_smis, f_ktrr, f_pload, f_pstore, f_mte;
+    assign f_ifetch = pmp_instr_fault | fetch_region_fault;
+    assign f_imis   = instr_addr_misaligned;
+    assign f_ctrl   = (|trap_cause) | gxf_illegal | csr_unimpl;   // controller trap / illegal (cause 2)
+    assign f_pac    = pac_auth_fail;
+    assign f_lmis   = load_misaligned;
+    assign f_smis   = store_misaligned;
+    assign f_ktrr   = ktrr_fault;
+    assign f_pload  = pmp_load_fault;
+    assign f_pstore = pmp_store_fault;
+    assign f_mte    = tag_sync_fault;
+    logic hi1, hi2, hi3, hi4, hi5, hi6, hi7, hi8, hi9;  // hi_k = OR of tiers 1..k
+    assign hi1 = f_ifetch;
+    assign hi2 = hi1 | f_imis;
+    assign hi3 = hi2 | f_ctrl;
+    assign hi4 = hi3 | f_pac;
+    assign hi5 = hi4 | f_lmis;
+    assign hi6 = hi5 | f_smis;
+    assign hi7 = hi6 | f_ktrr;
+    assign hi8 = hi7 | f_pload;
+    assign hi9 = hi8 | f_pstore;
+
+    // Fault merge in the tier order named above. exc_valid is separate from the cause value
+    // because cause 0 (instr-misaligned) would otherwise alias the "no trap" sentinel.
+    always_comb begin
+        exc_valid = 1'b1;
+        if (f_ifetch)
+            trap_cause_merged = CAUSE_IFETCH;
+        else if (f_imis)
+            trap_cause_merged = CAUSE_INSTR_MISALIGN;
+        else if (f_ctrl)
+            trap_cause_merged = (|trap_cause) ? {1'b0, trap_cause} : CAUSE_ILLEGAL;
+        else if (f_pac)
+            trap_cause_merged = CAUSE_PAC;
+        else if (f_lmis)
+            trap_cause_merged = CAUSE_LOAD_MISALIGN;
+        else if (f_smis)
+            trap_cause_merged = CAUSE_STORE_MISALIGN;
+        else if (f_ktrr)
+            trap_cause_merged = CAUSE_KTRR;
+        else if (f_pload)
+            trap_cause_merged = perm_overlay ? CAUSE_PERM : CAUSE_LOAD;
+        else if (f_pstore)
+            trap_cause_merged = perm_overlay ? CAUSE_PERM : CAUSE_STORE;
+        else if (f_mte)
+            trap_cause_merged = CAUSE_MTE;
+        else begin
             trap_cause_merged = 5'd0;
+            exc_valid = 1'b0;
+        end
     end
 
-    // mtval: faulting address for PMP/PAC, zero otherwise
+    // mtval: misaligned target for instr-misalign; faulting (effective) address for
+    // data-address / PMP / KTRR / APRR / EMTE; the auth-failing pointer for PAC; else 0.
     always_comb begin
         case (trap_cause_merged)
-            5'd1:    trap_val = pc;
-            5'd5:    trap_val = alu_result;
-            5'd7:    trap_val = alu_result;
-            5'd18:   trap_val = rd1;         // the pointer that failed auth
-            5'd24:   trap_val = alu_result;  // KTRR: faulting store address
-            default: trap_val = 32'd0;
+            CAUSE_INSTR_MISALIGN: trap_val = pc_target;
+            CAUSE_IFETCH:         trap_val = pc;
+            CAUSE_LOAD_MISALIGN:  trap_val = data_addr_eff;
+            CAUSE_LOAD:           trap_val = data_addr_eff;
+            CAUSE_STORE_MISALIGN: trap_val = data_addr_eff;
+            CAUSE_STORE:          trap_val = data_addr_eff;
+            CAUSE_PAC:            trap_val = rd1;         // the pointer that failed auth
+            CAUSE_KTRR:           trap_val = data_addr_eff;
+            CAUSE_PERM:           trap_val = data_addr_eff;
+            CAUSE_MTE:            trap_val = data_addr_eff;
+            default:              trap_val = 32'd0;
         endcase
     end
 
@@ -171,10 +344,16 @@ module riscv_cpu (
     csr_unit csr (
         .clk(clk),
         .reset(reset),
+        .stall(stall),
         .pc_current(pc),
+        .pc_plus4(pc_plus4),
         .trap_cause(trap_cause_merged),
+        .exc_valid(exc_valid),
         .trap_val(trap_val),
         .is_mret(is_mret),
+        .is_genter(is_genter),
+        .is_gexit(is_gexit),
+        .is_gret(is_gret),
         .trap_taken(trap_taken),
         .trap_pc(trap_pc),
         .csr_write(is_csr & ~trap_taken & ~stall),
@@ -189,7 +368,18 @@ module riscv_cpu (
         .pac_da_key_out(pac_da_key),
         .ktrr_base_out(ktrr_base),
         .ktrr_limit_out(ktrr_limit),
-        .ktrr_locked_out(ktrr_locked)
+        .ktrr_locked_out(ktrr_locked),
+        .aprr_out(aprr),
+        .sprr_out(sprr),
+        .gxf_g_out(gxf_g),
+        .gxf_gt_out(gxf_gt),
+        .gxf_protect_out(gxf_protect),
+        .mte_ctrl_out(mte_ctrl),
+        .mte_seed_out(mte_seed_reg),
+        .mte_seed_we(mte_seed_we),
+        .tag_async_set(tag_async_set),
+        .tag_is_store(tag_is_store),
+        .tag_fault_addr(data_addr_eff)
     );
 
     // Gate register writes during traps and stalls
@@ -221,6 +411,18 @@ module riscv_cpu (
         .busy(qarma_busy)
     );
 
+    muldiv_unit muldiv_engine (
+        .clk(clk),
+        .reset(reset),
+        .start(muldiv_start),
+        .op(instr[14:12]),
+        .a(rd1),
+        .b(rd2),
+        .result(muldiv_result),
+        .valid(muldiv_valid),
+        .busy(muldiv_busy)
+    );
+
     assign src_b = alu_src ? imm_ext : rd2;
     alu core_alu (
         .src_a(rd1),
@@ -230,7 +432,7 @@ module riscv_cpu (
         .zero(zero)
     );
 
-    assign mem_addr = alu_result;
+    assign mem_addr = data_addr_eff;
 
     // Sub-word load alignment
     always_comb begin
@@ -302,17 +504,65 @@ module riscv_cpu (
         endcase
     end
 
-    // Result mux
+    // Result mux (result_src widened 3->4b in Phase 0)
     always_comb begin
         case (result_src)
-            3'b000: result = alu_result;
-            3'b001: result = load_val;
-            3'b010: result = pc_plus4;           // JAL/JALR link
-            3'b011: result = pc + imm_ext;       // AUIPC
-            3'b100: result = imm_ext;            // LUI
-            3'b101: result = csr_rdata;
-            3'b110: result = qarma_result[31:0]; // PAC
+            4'b0000: result = alu_result;
+            4'b0001: result = load_val;
+            4'b0010: result = pc_plus4;           // JAL/JALR link
+            4'b0011: result = pc + imm_ext;       // AUIPC
+            4'b0100: result = imm_ext;            // LUI
+            4'b0101: result = csr_rdata;
+            4'b0110: result = qarma_result[31:0]; // PAC
+            4'b0111: result = irg_result;         // MTE IRG
+            4'b1000: result = ldg_result;         // MTE LDG
+            4'b1001: result = muldiv_result;      // RV32M (iterative)
             default: result = 32'b0;
         endcase
     end
+
+    // SVA (Phase V.2): cross-module invariants riscv_cpu can see both sides of.
+    // MTE strip invariant: no tag nibble reaches PMP/KTRR/mem_addr when MTE is enabled.
+    assert property (@(posedge clk) disable iff (reset)
+        mte_en |-> (data_addr_eff[27:24] == 4'h0));
+    // genter's redirect actually lands.
+    assert property (@(posedge clk) disable iff (reset)
+        is_genter |=> (pc == $past(trap_pc)));
+    // Once PROTECT is set, a non-guarded CSR touch on the guarded-only set is always illegal.
+    assert property (@(posedge clk) disable iff (reset)
+        (is_csr & gxf_protect & ~gxf_g & is_guarded_csr(instr[31:20])) |-> (trap_cause_merged != 5'd0));
+    // B2: each tier, when it is the highest asserted fault (~hi_{k-1}), yields exactly its
+    // cause; with the completeness pair below this pins the merge to the top fault in every
+    // combination, catching a reorder the per-primitive tests never exercise together.
+    assert property (@(posedge clk) disable iff (reset)
+        f_ifetch |-> (exc_valid && trap_cause_merged == CAUSE_IFETCH));
+    assert property (@(posedge clk) disable iff (reset)
+        (~hi1 & f_imis) |-> (exc_valid && trap_cause_merged == CAUSE_INSTR_MISALIGN));
+    assert property (@(posedge clk) disable iff (reset)
+        (~hi2 & f_ctrl) |-> (exc_valid &&
+            trap_cause_merged == ((|trap_cause) ? {1'b0, trap_cause} : CAUSE_ILLEGAL)));
+    assert property (@(posedge clk) disable iff (reset)
+        (~hi3 & f_pac) |-> (exc_valid && trap_cause_merged == CAUSE_PAC));
+    assert property (@(posedge clk) disable iff (reset)
+        (~hi4 & f_lmis) |-> (exc_valid && trap_cause_merged == CAUSE_LOAD_MISALIGN));
+    assert property (@(posedge clk) disable iff (reset)
+        (~hi5 & f_smis) |-> (exc_valid && trap_cause_merged == CAUSE_STORE_MISALIGN));
+    assert property (@(posedge clk) disable iff (reset)
+        (~hi6 & f_ktrr) |-> (exc_valid && trap_cause_merged == CAUSE_KTRR));
+    assert property (@(posedge clk) disable iff (reset)
+        (~hi7 & f_pload) |-> (exc_valid &&
+            trap_cause_merged == (perm_overlay ? CAUSE_PERM : CAUSE_LOAD)));
+    assert property (@(posedge clk) disable iff (reset)
+        (~hi8 & f_pstore) |-> (exc_valid &&
+            trap_cause_merged == (perm_overlay ? CAUSE_PERM : CAUSE_STORE)));
+    assert property (@(posedge clk) disable iff (reset)
+        (~hi9 & f_mte) |-> (exc_valid && trap_cause_merged == CAUSE_MTE));
+    // Completeness: exc_valid fires iff some tier is asserted, and no fault => cause 0.
+    assert property (@(posedge clk) disable iff (reset)
+        exc_valid == (hi9 | f_mte));
+    assert property (@(posedge clk) disable iff (reset)
+        ~exc_valid |-> (trap_cause_merged == 5'd0));
+    // A2: a STG whose granule is not write-permitted must trap (so the recolor is suppressed).
+    assert property (@(posedge clk) disable iff (reset)
+        (stg_wr & pmp_store_fault) |-> trap_taken);
 endmodule

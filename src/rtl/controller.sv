@@ -4,7 +4,7 @@ module controller (
     input logic [6:0] funct7,
     input logic       funct12_0,   // instr[20]
     output logic reg_write,
-    output logic [2:0] result_src,
+    output logic [3:0] result_src,
     output logic is_store,
     output logic alu_src,
     output logic [4:0] alu_ctrl,
@@ -15,13 +15,20 @@ module controller (
     output logic is_mret,
     output logic is_csr,
     output logic is_pac,
+    output logic is_muldiv,   // RV32M op -> iterative muldiv_unit (result_src 1001)
+    output logic is_irg,
+    output logic is_stg,
+    output logic is_ldg,
+    output logic is_genter,
+    output logic is_gexit,
+    output logic is_gret,
     input  logic [1:0] priv_mode   // 11=M, 00=U
 );
     logic [1:0] alu_op;
 
     always_comb begin
         reg_write = 0;
-        result_src = 3'b000;
+        result_src = 4'b0000;
         is_store = 0;
         alu_src = 0;
         branch = 0;
@@ -32,12 +39,19 @@ module controller (
         is_mret = 0;
         is_csr = 0;
         is_pac = 0;
+        is_muldiv = 0;
+        is_irg = 0;
+        is_stg = 0;
+        is_ldg = 0;
+        is_genter = 0;
+        is_gexit = 0;
+        is_gret = 0;
 
         case (opcode)
             7'b0000011: begin // load
                 reg_write = 1;
                 alu_src = 1;
-                result_src = 3'b001;
+                result_src = 4'b0001;
             end
             7'b0100011: begin // store
                 is_store = 1;
@@ -46,23 +60,42 @@ module controller (
             7'b0110011: begin // R-type
                 reg_write = 1;
                 alu_op = 2'b10;
+                // Legal funct7 set (F10): base 0000000, sub/sra 0100000, M-ext 0000001.
+                case (funct3)
+                    3'b000, 3'b101:
+                        if (!(funct7 == 7'b0000000 || funct7 == 7'b0100000 || funct7 == 7'b0000001))
+                            trap_cause = 4'd2;
+                    default:
+                        if (!(funct7 == 7'b0000000 || funct7 == 7'b0000001))
+                            trap_cause = 4'd2;
+                endcase
+                if (funct7 == 7'b0000001) begin // RV32M: result comes from muldiv_unit
+                    is_muldiv  = 1;
+                    result_src = 4'b1001;
+                end
             end
             7'b0010011: begin // I-type ALU
                 reg_write = 1;
                 alu_src = 1;
                 alu_op = 2'b10;
+                // RV32 shamt is 5 bits: funct7[0] (shamt[5]) set means a 32..63 shift -> illegal (F10).
+                case (funct3)
+                    3'b001: if (funct7 != 7'b0000000) trap_cause = 4'd2;                    // slli
+                    3'b101: if (!(funct7 == 7'b0000000 || funct7 == 7'b0100000)) trap_cause = 4'd2; // srli/srai
+                    default: ; // other I-type ops carry a 12-bit immediate, no funct7 field
+                endcase
             end
             7'b1101111: begin // jal
                 reg_write = 1;
                 jump = 1;
-                result_src = 3'b010;
+                result_src = 4'b0010;
             end
             7'b1100111: begin // jalr
                 reg_write = 1;
                 alu_src = 1;
                 jump = 1;
                 jalr = 1;
-                result_src = 3'b010;
+                result_src = 4'b0010;
             end
             7'b1100011: begin // branch
                 branch = 1;
@@ -70,11 +103,11 @@ module controller (
             end
             7'b0010111: begin // auipc
                 reg_write = 1;
-                result_src = 3'b011;
+                result_src = 4'b0011;
             end
             7'b0110111: begin // lui
                 reg_write = 1;
-                result_src = 3'b100;
+                result_src = 4'b0100;
             end
             7'b0001111: begin // fence (nop)
             end
@@ -98,7 +131,7 @@ module controller (
                 end else begin
                     if (priv_mode == 2'b11) begin
                         reg_write = 1;
-                        result_src = 3'b101;
+                        result_src = 4'b0101;
                         is_csr = 1;
                     end else begin
                         trap_cause = 4'd2; // CSRs are M-mode only
@@ -110,9 +143,36 @@ module controller (
                 if (funct7[0] == 1'b0) begin
                     // PACIA / PACDA: write the computed tag to rd
                     reg_write = 1;
-                    result_src = 3'b110;
+                    result_src = 4'b0110;
                 end
                 // AUTIA / AUTDA: no reg write, trap handled in riscv_cpu
+            end
+            7'b0101011: begin // custom-1 MTE: IRG/STG/LDG. Address is rs1 only.
+                alu_src = 1; // src_b = imm (=0), so alu_result = rs1; rs2 can't corrupt the address
+                case (funct3)
+                    3'b000: begin reg_write = 1; result_src = 4'b0111; is_irg = 1; end // IRG rd,rs1
+                    3'b001: is_stg = 1;                                                // STG rs1
+                    3'b010: begin reg_write = 1; result_src = 4'b1000; is_ldg = 1; end // LDG rd,rs1
+                    default: trap_cause = 4'd2;
+                endcase
+            end
+            7'b1011011: begin // custom-2: GXF (genter/gexit/gret). All route via trap_taken/trap_pc.
+                if (funct3 == 3'b000) begin
+                    if (funct7 == 7'b0000000) begin // genter rs1 (M-mode only; nested G=1 caught in riscv_cpu)
+                        if (priv_mode == 2'b11)
+                            is_genter = 1;
+                        else
+                            trap_cause = 4'd2;
+                    end else if (funct7 == 7'b0000001) begin // gexit (G=1 only, checked in riscv_cpu)
+                        is_gexit = 1;
+                    end else if (funct7 == 7'b0000010) begin // gret (GT=1 only, checked in riscv_cpu)
+                        is_gret = 1;
+                    end else begin
+                        trap_cause = 4'd2;
+                    end
+                end else begin
+                    trap_cause = 4'd2;
+                end
             end
             default: begin
                 trap_cause = 4'd2; // anything else is illegal
@@ -132,22 +192,18 @@ module controller (
                     default: alu_ctrl = 5'b00000;
                 endcase
             end
-            2'b10: begin // R-type / I-type ALU
-                if (funct7[0] && opcode[5]) begin
-                    alu_ctrl = {2'b10, funct3}; // M-extension
-                end else begin
-                    case (funct3)
-                        3'b000: alu_ctrl = (funct7[5] && opcode[5]) ? 5'b00001 : 5'b00000;
-                        3'b001: alu_ctrl = 5'b00101; // sll
-                        3'b010: alu_ctrl = 5'b01000; // slt
-                        3'b011: alu_ctrl = 5'b01001; // sltu
-                        3'b100: alu_ctrl = 5'b00100; // xor
-                        3'b101: alu_ctrl = funct7[5] ? 5'b00111 : 5'b00110; // sra / srl
-                        3'b110: alu_ctrl = 5'b00011; // or
-                        3'b111: alu_ctrl = 5'b00010; // and
-                        default: alu_ctrl = 5'b00000;
-                    endcase
-                end
+            2'b10: begin // R-type / I-type ALU (RV32M is handled in muldiv_unit, not here)
+                case (funct3)
+                    3'b000: alu_ctrl = (funct7[5] && opcode[5]) ? 5'b00001 : 5'b00000;
+                    3'b001: alu_ctrl = 5'b00101; // sll
+                    3'b010: alu_ctrl = 5'b01000; // slt
+                    3'b011: alu_ctrl = 5'b01001; // sltu
+                    3'b100: alu_ctrl = 5'b00100; // xor
+                    3'b101: alu_ctrl = funct7[5] ? 5'b00111 : 5'b00110; // sra / srl
+                    3'b110: alu_ctrl = 5'b00011; // or
+                    3'b111: alu_ctrl = 5'b00010; // and
+                    default: alu_ctrl = 5'b00000;
+                endcase
             end
             default: alu_ctrl = 5'b00000;
         endcase
