@@ -39,23 +39,29 @@ cpu: "RISC-V CPU" {
   pc:          "PC\nreg + next-pc mux\n(trap / br / +4)" { class: mux }
   imm_ext:     "Imm Ext"          { class: mux }
   controller:  "Controller"       { class: control }
-  alu:         "ALU\nRV32IM"      { class: datapath }
+  alu:         "ALU\nRV32I"       { class: datapath }
+  muldiv:      "Mul/Div\nRV32M 32 cyc" { class: datapath }
   reg_file:    "Reg File\n32x32"  { class: datapath }
   qarma:       "QARMA-64-5\n14 cyc" { class: crypto }
   result_mux:  "Result Mux"       { class: mux }
-  pmp:         "PMP\n4 ent"       { class: fault }
+  pmp:         "PMP\n4 ent + SPRR remap + APRR mask" { class: fault }
+  mte:         "MTE Unit\nTag RAM 4096x4b" { class: fault }
   fault_merge: "Fault Merge"      { class: fault }
-  csr:         "CSR Unit\nmstatus/mepc/mcause\nmtvec/mtval/mscratch\npmp/pac/ktrr regs" { class: crypto }
+  csr:         "CSR Unit\nmstatus/mepc/mcause\nmtvec/mtval/mscratch\npmp/pac/ktrr/mte/aprr/sprr/gxf regs\nG flag, genter/gexit/gret" { class: crypto }
 
   # datapath
   imm_ext     -> alu:        imm
   imm_ext     -> pc:         br_tgt
   reg_file    -> alu:        rd1,rd2
   reg_file    -> qarma:      rd1,rd2
+  reg_file    -> muldiv:     rd1,rd2
   reg_file    -> fault_merge: rd3
   alu         -> result_mux: alu_res
   alu         -> pmp:        addr
+  alu         -> mte:        addr,ptr_tag
   qarma       -> result_mux: pac_res
+  muldiv      -> result_mux: muldiv_res
+  mte         -> result_mux: irg_res,ldg_res
   csr         -> result_mux: csr_rd
   result_mux  -> reg_file:   wb
 
@@ -63,19 +69,24 @@ cpu: "RISC-V CPU" {
   controller  -> alu:         ctrl
   controller  -> result_mux:  rsel
   controller  -> qarma:       is_pac
+  controller  -> muldiv:      is_muldiv
   controller  -> fault_merge: ctrl_trap
+  controller  -> csr:         genter/gexit/gret
   csr         -> controller:  priv
 
   # fault chain
-  pmp         -> fault_merge: pmp_flt
+  pmp         -> fault_merge: pmp_flt,overlay_26
   qarma       -> fault_merge: pac_fail
   csr         -> fault_merge: ktrr_chk
+  mte         -> fault_merge: tag_flt
   fault_merge -> csr:         cause
 
   # csr fan-out
-  csr -> pmp:   pmp_cfg
+  csr -> pmp:   pmp_cfg,aprr_mask,sprr_lut
   csr -> qarma: keys
-  csr -> pc:    trap_pc
+  csr -> mte:   mte_ctrl,seed
+  mte -> csr:   async_set
+  csr -> pc:    trap_pc,genter/gexit
 }
 
 dmem: "DMEM\n64 KiB" { class: datapath }

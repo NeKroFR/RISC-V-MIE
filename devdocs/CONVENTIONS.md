@@ -1,0 +1,159 @@
+# CONVENTIONS — shared constants & idioms
+
+The stable facts every phase references. Keep this in sync when a phase lands new CSRs/causes.
+Centralize the localparams in `src/rtl/mie_pkg.sv` (Phase 0.3) and cite section numbers here.
+
+## Memory map (fixed — do not change)
+
+| Address | Size | Region decode | Use |
+|---|---|---|---|
+| `0x0000_0000` | 64 KiB | `addr[31:16]==0x0000` | IMEM (rw, KTRR-lockable) |
+| `0x1000_0000` | 4 B | `addr==EXIT_ADDR` | EXIT (write = return code, ends sim) |
+| `0x4000_0000` | 4 B | `addr==UART_ADDR` | UART data (TX/RX) |
+| `0x4000_0004` | 4 B | `addr==UART_LSR` | UART status |
+| `0x8000_0000` | 64 KiB | `addr[31:16]==0x8000` | DMEM (rw) |
+
+DMEM pointers use `addr[15:0]`; **bits [27:24] are slack** (0 in every canonical address of
+the fixed map) → used as the MTE pointer tag, stripped before decode.
+
+## CSR map
+
+Existing (do not move): `0x300 0x305 0x340–0x343 0x3A0 0x3B0–0x3B3 0x7C0–0x7CA`.
+Free machine custom-RW: **`0x7CB–0x7FF`**, `0xBC0–0xBFF`, `0xFC0–0xFFF`.
+
+Planned allocations (contiguous from `0x7CB`):
+
+| Addr | Name | Phase | Fields |
+|---|---|---|---|
+| 0x7CB | mte_ctrl | 1/2 | b0 EN, b1 SYNC, b2 STRICT, b3 STG_EN |
+| 0x7CC | mte_seed | 1 | 32-b LFSR state (IRG RNG) |
+| 0x7CD | mte_status | 1 | b0 async fault sticky, b1 was-store (HW-set, SW clear-only) |
+| 0x7CE | mte_fault_addr | 1 | first async faulting (stripped) addr |
+| 0x7CF | aprr | 3 | b[11:0]=4×{X,W,R} mask, b31 LOCK |
+| 0x7D0 | sprr | 4 | b[23:0]=8×{X,W,R} LUT, b30 LOCK, b31 EN |
+| 0x7D1 | gxf_vec | 5 | guarded entry vector (call gate), frozen after PROTECT |
+| 0x7D2 | gxf_ret | 5 | saved {PC,priv} (genter-written, gexit-read; HW-only, no SW write — A1) |
+| 0x7D3 | gxf_ctrl | 5 | b0 G (ro), b1 PROTECT (write-once), b2 trap_in_guard, b3 GT (ro) |
+| 0x7D4 | gxf_tvec | 6 | guarded trap vector, frozen after PROTECT (A1) |
+| 0x7D5 | gxf_epc | 6 | guarded exception PC (HW-written, guarded-writable to skip) |
+| 0x7D6 | gxf_cause | 6 | guarded exception cause (HW-written, SW read-only) |
+| 0x7D7 | gxf_tval | 6 | guarded exception value (HW-written, SW read-only) |
+
+`0x7D4–0x7D7` are guarded-only (access from `G=0` after PROTECT is illegal). Free custom-RW
+now starts at `0x7D8`.
+
+## Trap causes
+
+In use: `0 1 2 3 4 5 6 7 8 11 18 24 25 26 27`. Standard causes `0/4/6` (instruction- and
+load/store-address-misaligned) are enforced (audit F8/F9). Custom exception range `24–31` is
+RISC-V "designated for custom use".
+
+| Code | Cause | Phase |
+|---|---|---|
+| 24 | KTRR store fault | done |
+| 25 | MTE/EMTE synchronous tag fault | 2 |
+| 26 | APRR/SPRR permission-overlay fault | 3/4 |
+| 27 | GXF nested-guarded (double) fault — terminal | 6 |
+
+GXF misuse (genter-from-U or -while-G, gexit-without-G, gret-without-GT, guarded-CSR access
+when locked) reuses illegal=2 (routed to the guarded vector if it happens while `G=1`).
+All causes ≤31 → `trap_cause_merged` stays `[4:0]`, `mcause={27'b0,cause}` unchanged.
+
+## Custom opcodes
+
+| Opcode | Space | Use | Phase |
+|---|---|---|---|
+| `0x0B` | custom-0 | PAC (PACIA/PACDA/AUTIA/AUTDA) | done |
+| `0x2B` | custom-1 | MTE (IRG/STG/LDG) | 1 |
+| `0x5B` | custom-2 | GXF (genter/gexit/gret) | 5/6 |
+| `0x7B` | custom-3 | free (APRR/SPRR are CSR-only) | — |
+
+R-type `.insn r opcode, funct3, funct7, rd, rs1, rs2`. Pin operands with explicit `mv` to
+`a0/a1/a2` (see `programs/pac_test/main.c` `do_pacia`).
+
+## result_src mux (widen to 4 bits in Phase 0.5)
+
+| Value | Source |
+|---|---|
+| 0000 | ALU result |
+| 0001 | Load value |
+| 0010 | PC+4 (JAL/JALR link) |
+| 0011 | PC+imm (AUIPC) |
+| 0100 | Immediate (LUI) |
+| 0101 | CSR read |
+| 0110 | PAC (qarma[31:0]) |
+| 0111 | MTE IRG result *(new, Phase 1)* |
+| 1000 | MTE LDG result *(new, Phase 1)* |
+| 1001 | RV32M result (iterative `muldiv_unit`) |
+
+## Fault priority chain (as implemented, `riscv_cpu.sv`)
+
+Highest → lowest, one `else if` each; named tier conditions `f_*` + cumulative `hi*` feed
+both the merge and the full-ladder SVA (audit B2). Standard misalignment tiers 0/4/6 (F8/F9)
+were added after the original Phase-0.4 target; STG participates in the store tier (A2).
+
+```
+1  instr fetch (pmp_instr_fault | out-of-IMEM) .. cause 1
+2  instr-addr-misaligned ....................... cause 0    (F9)
+3  controller trap / illegal (GXF misuse here) . cause 2/3/8/11
+4  pac_auth_fail ............................... cause 18
+5  load-addr-misaligned ........................ cause 4    (F8)
+6  store-addr-misaligned ....................... cause 6    (F8)
+7  ktrr_fault .................................. cause 24
+8  pmp_load_fault  (SPRR/APRR-aware) ........... load →(overlay?26:5)
+9  pmp_store_fault (SPRR/APRR-aware; incl STG) . store→(overlay?26:7)
+10 mte_sync_fault .............................. cause 25   [EMTE]
+```
+
+A trap taken while `G=1` (except a nested one, cause 27) is re-routed to the guarded vector
+`gxf_tvec` instead of `mtvec`, and trap entry is gated by `~stall` (B1) — both in `csr_unit`.
+
+`trap_val`: cause 0→target PC; 1→PC; 4/5/6/7/24/25/26→faulting (stripped) data addr;
+18→rs1 pointer; 27→underlying faulting value; else 0.
+
+## Test/host handshake (fixed — reuse in every new test)
+
+`start.s` trap handler stashes: `mcause`→`0x8000_0100`, mmode-return→`0x8000_0104`,
+`mtval`→`0x8000_0108`, scratch→`0x8000_010C`. C reads them as volatile pointers.
+Drop-to-U-mode via the `mret` trick (`programs/pac_test/main.c drop_to_umode`).
+
+## Build & test commands
+
+```
+make PROGRAM=programs/<name> sim   # build + run one program interactively (UART on stdio)
+make test                          # run all self-checking programs, exit 0 iff all pass
+make test T=<name>                 # run one self-checking program
+make bench                         # cycle-count regression vs scripts/bench_baseline.txt, >5% fails
+make bench-regen                   # regenerate the baseline (only for an intentional cycle-count change)
+```
+
+CI (`.github/workflows/ci.yml`) runs `make test` then `make bench` on every push/PR — same commands as local.
+
+The main Verilator build (`sim/verilator/Makefile`) compiles with `--assert`, so the SVA
+properties embedded in `mte_unit.sv`/`pmp_unit.sv`/`csr_unit.sv`/`riscv_cpu.sv` (§ Phase
+V.2) are checked on every `make test`/`make bench` run automatically — a violation aborts
+the sim, which the runner reports as a build/no-EXIT failure. No separate flag needed.
+
+The QARMA-64 known-answer test (`sim/verilator/kat/`) is part of the `make test` gate
+(`scripts/run_tests.sh` runs it first) — run it alone with `make test T=qarma64_kat` or
+`make -C sim/verilator/kat run`.
+
+Toolchain: `riscv64-unknown-elf-gcc -march=rv32im_zicsr -mabi=ilp32 -ffreestanding -nostdlib
+-Os -mno-relax`; `objcopy -O verilog` → `imem.hex`/`dmem.hex`. Verilator 5.020.
+
+## Test program idiom (per `programs/<name>/`)
+
+Files: `main.c` + `start.s` + `linker.ld` + `Makefile` (copy from `pac_test`, change `TARGET`).
+`main()`:
+- `print`/`print_hex` to UART; `check(name, got, exp)` / `check_ne(name, a, b)` accumulate
+  `pass_count`/`fail_count`; end with the `N passed, M failed` summary; `return fail_count`.
+- A program that prints `passed, ` and returns 0 is auto-added to the `make test` gate.
+- Attack demos may loop / read stdin — they are SKIPped by the gate (model on `programs/buffer_overflow`).
+
+## Style contract (SystemVerilog)
+
+One module per file; `logic` only; `always_comb`/`always_ff`; snake_case; aligned decl columns;
+`localparam` for magic values; priority chains as `if/else if` with a one-line order comment.
+Comments explain *why* and cite the Apple equivalent + spec section (see `qarma64.sv` header for the bar).
+Docs: terse, table-first; each feature extends `docs/architecture.md` with the KTRR/PAC section
+shape (CSR table, behavior, fault table, priority note) and updates `docs/img/architecture.d2`.
