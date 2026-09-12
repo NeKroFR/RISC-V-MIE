@@ -1,5 +1,8 @@
 sim/verilator/obj_dir/
+sim/verilator/kat/obj_dir/
+programs/riscv-tests/build/
 
 *.hex
 *.elf
 *.o
+.synth_work/

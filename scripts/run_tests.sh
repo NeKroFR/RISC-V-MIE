@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# Local test runner (no CI). Builds the Verilator model once, then runs every
+# self-checking program under programs/ and turns the UART
+#   "[EXIT] ... return value R"   (R == fail_count, see main.c check())
+# line into a real pass/fail exit code. Demo/interactive programs (no summary
+# line, or infinite loops) are timed out and reported SKIP — they never gate.
+# Also runs the QARMA-64 KAT (sim/verilator/kat/) as a must-pass step.
+#
+# Usage:  scripts/run_tests.sh            # run all self-checking programs
+#         scripts/run_tests.sh pac_test   # run one program by name
+#         TEST_TIMEOUT=40 scripts/run_tests.sh
+#
+# Exit code: 0 iff every self-checking program returned 0.
+set -u
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+SIM="$ROOT/sim/verilator"
+TIMEOUT="${TEST_TIMEOUT:-20}"
+ONLY="${1:-}"
+
+echo "== building verilator model =="
+if ! make -C "$SIM" build >/dev/null 2>&1; then
+    echo "BUILD FAILED — re-running verbosely:"
+    make -C "$SIM" build
+    exit 2
+fi
+
+pass=0; fail=0; skip=0; failed_list=""
+
+if [ -z "$ONLY" ] || [ "$ONLY" = "qarma64_kat" ]; then
+    echo "== QARMA-64 KAT =="
+    if make -C "$ROOT/sim/verilator/kat" run >/dev/null 2>&1; then
+        printf "  %-20s PASS\n" "qarma64_kat"; pass=$((pass+1))
+    else
+        printf "  %-20s FAIL\n" "qarma64_kat"; fail=$((fail+1)); failed_list="$failed_list qarma64_kat"
+    fi
+fi
+
+for dir in "$ROOT"/programs/*/; do
+    name="$(basename "$dir")"
+    [ -f "$dir/main.c" ] || continue
+    [ -n "$ONLY" ] && [ "$ONLY" != "$name" ] && continue
+
+    # A self-checking program prints "N passed, M failed" and returns fail_count.
+    if ! grep -q "passed, " "$dir/main.c"; then
+        printf "  %-20s SKIP (demo/interactive)\n" "$name"; skip=$((skip+1)); continue
+    fi
+
+    if ! ( cd "$dir" && make >/dev/null 2>&1 ); then
+        printf "  %-20s FAIL (build)\n" "$name"; fail=$((fail+1)); failed_list="$failed_list $name"; continue
+    fi
+    cp "$dir/imem.hex" "$dir/dmem.hex" "$SIM/" 2>/dev/null
+
+    out="$( cd "$SIM" && timeout "$TIMEOUT" ./obj_dir/VTop </dev/null 2>&1 )"
+    rc="$(printf '%s\n' "$out" | sed -n 's/.*return value \([0-9]\+\).*/\1/p' | head -1)"
+
+    if [ -z "$rc" ]; then
+        printf "  %-20s FAIL (no EXIT / timeout)\n" "$name"; fail=$((fail+1)); failed_list="$failed_list $name"
+    elif [ "$rc" = "0" ]; then
+        printf "  %-20s PASS\n" "$name"; pass=$((pass+1))
+    else
+        printf "  %-20s FAIL (%s failing checks)\n" "$name" "$rc"; fail=$((fail+1)); failed_list="$failed_list $name"
+    fi
+done
+
+echo "== $pass passed, $fail failed, $skip skipped =="
+[ -n "$failed_list" ] && echo "   failing:$failed_list"
+[ "$fail" -eq 0 ]
