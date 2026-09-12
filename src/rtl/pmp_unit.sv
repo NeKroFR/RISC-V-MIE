@@ -12,9 +12,20 @@ module pmp_unit (
     input  logic        data_read,
     input  logic        data_write,
 
+    // APRR: per-entry AND-mask, 3 bits {X,W,R} per entry (R=bit0,W=bit1,X=bit2), applied
+    // to the matched entry only. All-1s (reset) = no tightening.
+    input  logic [11:0] aprr_mask,
+
+    // SPRR: 8-entry {X,W,R} LUT indexed by the matched entry's raw RWX code, applied
+    // before the APRR mask (PMP match -> SPRR remap -> APRR mask -> compare).
+    // sprr_en=0 (reset) is an identity remap.
+    input  logic [23:0] sprr_lut,
+    input  logic         sprr_en,
+
     output logic        pmp_instr_fault,
     output logic        pmp_load_fault,
-    output logic        pmp_store_fault
+    output logic        pmp_store_fault,
+    output logic        perm_overlay    // load/store denial caused by sprr_lut and/or aprr_mask
 );
 
     localparam [1:0] TOR   = 2'b01;
@@ -91,33 +102,62 @@ module pmp_unit (
     logic       instr_found, data_found;
     logic       instr_r, instr_w, instr_x, instr_l;
     logic       data_r, data_w, data_x, data_l;
+    logic [1:0] instr_entry, data_entry;
 
     always_comb begin
         instr_found = 1'b0;
         data_found  = 1'b0;
         instr_r = 1'b0; instr_w = 1'b0; instr_x = 1'b0; instr_l = 1'b0;
         data_r  = 1'b0; data_w  = 1'b0; data_x  = 1'b0; data_l  = 1'b0;
+        instr_entry = 2'b00; data_entry = 2'b00;
 
         for (int j = 0; j < 4; j++) begin
             if (!instr_found && instr_match[j]) begin
                 instr_found = 1'b1;
                 instr_r = R[j]; instr_w = W[j]; instr_x = X[j]; instr_l = L[j];
+                instr_entry = j[1:0];
             end
             if (!data_found && data_match[j]) begin
                 data_found = 1'b1;
                 data_r = R[j]; data_w = W[j]; data_x = X[j]; data_l = L[j];
+                data_entry = j[1:0];
             end
         end
     end
 
-    // Permission check
+    // SPRR: remap the matched entry's raw {X,W,R} code through the 8-entry LUT.
+    logic [2:0] instr_raw_code, data_raw_code;
+    logic [2:0] instr_remapped, data_remapped;
+    assign instr_raw_code = {instr_x, instr_w, instr_r};
+    assign data_raw_code  = {data_x,  data_w,  data_r};
+    // The LUT output is AND-ed with the raw code so a remap can only ever DROP permission
+    // bits, never grant them (audit F2). Without this a remap could turn a locked read-only
+    // PMP entry writable -- SPRR would amplify authority past a PMP lock, the opposite of its
+    // intended role. remapped ⊆ raw is now an invariant (asserted below).
+    assign instr_remapped = sprr_en ? (sprr_lut[instr_raw_code*3 +: 3] & instr_raw_code) : instr_raw_code;
+    assign data_remapped  = sprr_en ? (sprr_lut[data_raw_code*3 +: 3]  & data_raw_code)  : data_raw_code;
+
+    // APRR: 3-bit {X,W,R} mask slice for whichever entry actually matched, applied to
+    // the (possibly SPRR-remapped) code.
+    logic [2:0] instr_mask, data_mask;
+    assign instr_mask = aprr_mask[instr_entry*3 +: 3];
+    assign data_mask  = aprr_mask[data_entry*3 +: 3];
+    logic instr_x_eff, data_r_eff, data_w_eff;
+    assign instr_x_eff = instr_remapped[2] & instr_mask[2];
+    assign data_r_eff  = data_remapped[0]  & data_mask[0];
+    assign data_w_eff  = data_remapped[1]  & data_mask[1];
+
+    // Permission check. SPRR remap then APRR mask gate the effective R/W/X before this
+    // check runs; reset values (sprr_en=0, aprr_mask=all-1s) reproduce plain PMP exactly.
+    logic raw_load_fault, raw_store_fault;
     always_comb begin
-        // Instruction fetch
+        // Instruction fetch. Overlay denial here still reports cause 1, not 26 (see
+        // riscv_cpu.sv) -- fetch faults aren't split into a separate overlay cause.
         if (instr_found) begin
             if (priv_mode == 2'b11)
-                pmp_instr_fault = instr_l & ~instr_x;
+                pmp_instr_fault = instr_l & ~instr_x_eff;
             else
-                pmp_instr_fault = ~instr_x;
+                pmp_instr_fault = ~instr_x_eff;
         end else begin
             // No match: deny U-mode only if PMP is active
             pmp_instr_fault = (priv_mode == 2'b00) & any_active;
@@ -125,23 +165,53 @@ module pmp_unit (
 
         // Load
         if (data_found) begin
-            if (priv_mode == 2'b11)
-                pmp_load_fault = data_read & data_l & ~data_r;
-            else
-                pmp_load_fault = data_read & ~data_r;
+            if (priv_mode == 2'b11) begin
+                raw_load_fault = data_read & data_l & ~data_r;
+                pmp_load_fault = data_read & data_l & ~data_r_eff;
+            end else begin
+                raw_load_fault = data_read & ~data_r;
+                pmp_load_fault = data_read & ~data_r_eff;
+            end
         end else begin
-            pmp_load_fault = data_read & (priv_mode == 2'b00) & any_active;
+            raw_load_fault = data_read & (priv_mode == 2'b00) & any_active;
+            pmp_load_fault = raw_load_fault;
         end
 
         // Store
         if (data_found) begin
-            if (priv_mode == 2'b11)
-                pmp_store_fault = data_write & data_l & ~data_w;
-            else
-                pmp_store_fault = data_write & ~data_w;
+            if (priv_mode == 2'b11) begin
+                raw_store_fault = data_write & data_l & ~data_w;
+                pmp_store_fault = data_write & data_l & ~data_w_eff;
+            end else begin
+                raw_store_fault = data_write & ~data_w;
+                pmp_store_fault = data_write & ~data_w_eff;
+            end
         end else begin
-            pmp_store_fault = data_write & (priv_mode == 2'b00) & any_active;
+            raw_store_fault = data_write & (priv_mode == 2'b00) & any_active;
+            pmp_store_fault = raw_store_fault;
         end
+    end
+
+    // True exactly when SPRR's remap and/or APRR's mask is the reason for a load/store
+    // denial that raw PMP permissions alone would have allowed.
+    assign perm_overlay = (pmp_load_fault & ~raw_load_fault) | (pmp_store_fault & ~raw_store_fault);
+
+    // SVA (Phase V.2). This module has no clock (purely combinational), so these are
+    // immediate assertions inside an always_comb -- checked on every input change.
+    always_comb begin
+        // SPRR's remap can only drop permission bits, never grant them (audit F2):
+        // remapped ⊆ raw for both the data and fetch paths.
+        assert ((data_remapped  & ~data_raw_code)  == 3'b0);
+        assert ((instr_remapped & ~instr_raw_code) == 3'b0);
+        // APRR only ever subtracts from what SPRR already remapped -- never adds a bit.
+        assert (!data_r_eff  || data_remapped[0]);
+        assert (!data_w_eff  || data_remapped[1]);
+        assert (!instr_x_eff || instr_remapped[2]);
+        // perm_overlay only fires alongside an actual final denial, and only when raw
+        // PMP permissions alone would not have denied it.
+        assert (!perm_overlay || pmp_load_fault || pmp_store_fault);
+        assert (!(perm_overlay & pmp_load_fault)  || !raw_load_fault);
+        assert (!(perm_overlay & pmp_store_fault) || !raw_store_fault);
     end
 
 endmodule
