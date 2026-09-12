@@ -89,6 +89,23 @@ int main() {
     __asm__ volatile("div %0, %1, %2" : "=r"(div_ovf) : "r"(int_min), "r"(neg_one));
     check("[DIV] INT_MIN/-1", (uint32_t)div_ovf, 0x80000000);
 
+    // MULHU: upper 32 bits, unsigned*unsigned (audit B4 -- previously untested)
+    uint32_t r;
+    __asm__ volatile("mulhu %0, %1, %2" : "=r"(r) : "r"(0xFFFFFFFFu), "r"(0xFFFFFFFFu));
+    check("[MULHU] max*max", r, 0xFFFFFFFEu);   // 0xFFFFFFFE00000001 >> 32
+    __asm__ volatile("mulhu %0, %1, %2" : "=r"(r) : "r"(0x80000000u), "r"(2u));
+    check("[MULHU] 0x80000000*2", r, 1);
+
+    // MULHSU: upper 32 bits, signed*unsigned (audit B4 -- previously untested)
+    __asm__ volatile("mulhsu %0, %1, %2" : "=r"(r) : "r"((uint32_t)-1), "r"(0xFFFFFFFFu));
+    check("[MULHSU] -1*umax", r, 0xFFFFFFFFu); // -4294967295 = 0xFFFFFFFF00000001 >> 32
+    __asm__ volatile("mulhsu %0, %1, %2" : "=r"(r) : "r"(0x40000000u), "r"(4u));
+    check("[MULHSU] pos*4", r, 1);
+
+    // REM overflow: INT_MIN % -1 = 0 (spec, the companion of the DIV-overflow case)
+    __asm__ volatile("rem %0, %1, %2" : "=r"(r) : "r"(0x80000000u), "r"((uint32_t)-1));
+    check("[REM] INT_MIN%-1", r, 0);
+
     // Summary
     print("\n");
     print_hex(pass_count);
