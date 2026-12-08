@@ -25,10 +25,15 @@ Simulated via Verilator with DPI-C for UART I/O.
 ### PC Priority
 
 ```
-if trap_taken         => trap_pc  (mtvec or mepc)
+if exc_valid          => exc_pc     (mtvec, or gxf_tvec for a guarded exception)
+else if ret_taken     => ret_pc     (mepc / gxf_vec / gxf_ret / gxf_epc for mret/genter/gexit/gret)
 else if branch | jump => pc_target  (pc + imm, or rd1 + imm for jalr)
 else                  => pc + 4
 ```
+
+`exc_valid` is the last select (it arrives last, from the fault merge); `csr_unit` exports
+`exc_pc`/`ret_taken`/`ret_pc` separately for that reason. `trap_taken = exc_valid | ret_taken`
+and `trap_pc` are unchanged and still gate register/memory/tag writes.
 
 ### Result Mux
 
@@ -46,6 +51,26 @@ else                  => pc + 4
 | 0111 | MTE `IRG` result |
 | 1000 | MTE `LDG` result |
 | 1001 | RV32M result (iterative `muldiv_unit`) |
+
+### Critical path (logic depth)
+
+Single-cycle core: every security check on a load/store is combinational and in series in one
+cycle. `make synth-top` measures the whole flattened core in 2-input gate levels (Kogge-Stone
+adders, structure-preserving `abc -fast`; relative, not ns). See `devdocs/perf/` for history.
+
+| | levels |
+|---|---:|
+| Whole core, all features | **69** (was 82 before perf C1) |
+| Whole core, security tied off | 52 |
+| Data address ready (`mem_addr`) | 34 |
+
+Path: `instr` → decode → regfile → ALU add → `mem_addr` → PMP match + first-match →
+SPRR LUT → APRR mask → load/store fault (MTE tag compare in parallel) → fault merge →
+`exc_valid` → `pc_next` / CSR trap state / `mtval`. The fault merge is a flat one-hot
+priority encoder (`s_k = f_k & ~hi_{k-1}`, AND-OR cause and `trap_val` selects), so the
+late PMP tiers are ~2 gates from its outputs, and `exc_valid` is the last select into
+`pc_next` and the CSR file (perf C1, proven equivalent to the old if/else ladder by
+`make equiv`).
 
 ## Modules
 
@@ -86,7 +111,9 @@ for AUT instructions). Sync write. x0 hardwired to zero.
 ### `csr_unit.sv`
 CSR registers + trap/privilege logic. Routes trap entry three ways by `G`/`GT` — normal
 (→M-mode), guarded exception (→`gxf_tvec`, kernel untouched), and nested-guarded double
-fault — all gated by `~stall` (audit B1). Handles MRET (restore from MPP; never raises `G`),
+fault — all gated by `~stall` (audit B1). The CSR write request arrives as `csr_req =
+is_csr & ~stall`; the trap gate is applied inside (the update chain already excludes every
+trap case), so the late `trap_taken` stays off the CSR registers' write paths (perf C1). Handles MRET (restore from MPP; never raises `G`),
 `genter`/`gexit`/`gret` (§ GXF), and CSR read-modify-write. Holds PMP registers (pmpcfg0,
 pmpaddr0–3) with lock enforcement, PAC key registers, KTRR registers with write-once lock,
 APRR/SPRR (§ APRR, § SPRR), and GXF's `gxf_vec`/`gxf_ret`(hardware-only)/`gxf_ctrl` +

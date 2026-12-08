@@ -28,6 +28,8 @@ module riscv_cpu
     logic is_csr;
     logic trap_taken;
     logic [31:0] trap_pc;
+    logic [31:0] exc_pc, ret_pc;
+    logic        ret_taken;
     logic [31:0] csr_rdata;
     logic [31:0] csr_wdata;
     logic [1:0] priv_mode;
@@ -105,8 +107,12 @@ module riscv_cpu
         else if (!stall) pc <= pc_next;
     end
 
-    // Trap overrides branch/jump
-    assign pc_next = trap_taken ? trap_pc : (pc_src ? pc_target : pc_plus4);
+    // Trap overrides branch/jump; an exception overrides the instruction's own redirect
+    // (mret/genter/gexit/gret). Same as trap_taken ? trap_pc : ..., but ordered so the late
+    // exc_valid (end of the fault merge) is the LAST mux into pc_next (perf C1).
+    logic [31:0] pc_seq;
+    assign pc_seq  = ret_taken ? ret_pc : (pc_src ? pc_target : pc_plus4);
+    assign pc_next = exc_valid ? exc_pc : pc_seq;
 
     // Immediate decode
     always_comb begin
@@ -299,53 +305,55 @@ module riscv_cpu
     assign hi8 = hi7 | f_pload;
     assign hi9 = hi8 | f_pstore;
 
-    // Fault merge in the tier order named above. exc_valid is separate from the cause value
-    // because cause 0 (instr-misaligned) would otherwise alias the "no trap" sentinel.
-    always_comb begin
-        exc_valid = 1'b1;
-        if (f_ifetch)
-            trap_cause_merged = CAUSE_IFETCH;
-        else if (f_imis)
-            trap_cause_merged = CAUSE_INSTR_MISALIGN;
-        else if (f_ctrl)
-            trap_cause_merged = (|trap_cause) ? {1'b0, trap_cause} : CAUSE_ILLEGAL;
-        else if (f_pac)
-            trap_cause_merged = CAUSE_PAC;
-        else if (f_lmis)
-            trap_cause_merged = CAUSE_LOAD_MISALIGN;
-        else if (f_smis)
-            trap_cause_merged = CAUSE_STORE_MISALIGN;
-        else if (f_ktrr)
-            trap_cause_merged = CAUSE_KTRR;
-        else if (f_pload)
-            trap_cause_merged = perm_overlay ? CAUSE_PERM : CAUSE_LOAD;
-        else if (f_pstore)
-            trap_cause_merged = perm_overlay ? CAUSE_PERM : CAUSE_STORE;
-        else if (f_mte)
-            trap_cause_merged = CAUSE_MTE;
-        else begin
-            trap_cause_merged = 5'd0;
-            exc_valid = 1'b0;
-        end
-    end
+    // Fault merge in the tier order named above, as a flat one-hot priority encoder (perf C1):
+    // tier k wins iff it is asserted and no higher tier is (s_k = f_k & ~hi_{k-1}), and the
+    // cause / trap value are AND-OR selects over the one-hot s_k. Same function as the
+    // if/else ladder it replaced (`make equiv`), but the late-arriving tiers -- PMP load/store,
+    // which hang off the data address through match/SPRR/APRR -- are now ~2 gates from the
+    // merged outputs instead of rippling through every higher tier's mux. hi_k is ordered so
+    // the latest tiers enter last. exc_valid is separate from the cause value because cause 0
+    // (instr-misaligned) would otherwise alias the "no trap" sentinel.
+    logic s_ifetch, s_imis, s_ctrl, s_pac, s_lmis, s_smis, s_ktrr, s_pload, s_pstore, s_mte;
+    assign s_ifetch = f_ifetch;
+    assign s_imis   = f_imis   & ~hi1;
+    assign s_ctrl   = f_ctrl   & ~hi2;
+    assign s_pac    = f_pac    & ~hi3;
+    assign s_lmis   = f_lmis   & ~hi4;
+    assign s_smis   = f_smis   & ~hi5;
+    assign s_ktrr   = f_ktrr   & ~hi6;
+    assign s_pload  = f_pload  & ~hi7;
+    assign s_pstore = f_pstore & ~hi8;
+    assign s_mte    = f_mte    & ~hi9;
+    assign exc_valid = hi9 | f_mte;
+
+    logic [4:0] ctrl_cause, pload_cause, pstore_cause;
+    assign ctrl_cause   = (|trap_cause) ? {1'b0, trap_cause} : CAUSE_ILLEGAL;
+    assign pload_cause  = perm_overlay ? CAUSE_PERM : CAUSE_LOAD;
+    assign pstore_cause = perm_overlay ? CAUSE_PERM : CAUSE_STORE;
+    // No fault => 0 (each term is 0 when its select is 0).
+    assign trap_cause_merged = ({5{s_ifetch}} & CAUSE_IFETCH)
+                             | ({5{s_imis}}   & CAUSE_INSTR_MISALIGN)
+                             | ({5{s_ctrl}}   & ctrl_cause)
+                             | ({5{s_pac}}    & CAUSE_PAC)
+                             | ({5{s_lmis}}   & CAUSE_LOAD_MISALIGN)
+                             | ({5{s_smis}}   & CAUSE_STORE_MISALIGN)
+                             | ({5{s_ktrr}}   & CAUSE_KTRR)
+                             | ({5{s_pload}}  & pload_cause)
+                             | ({5{s_pstore}} & pstore_cause)
+                             | ({5{s_mte}}    & CAUSE_MTE);
 
     // mtval: misaligned target for instr-misalign; faulting (effective) address for
-    // data-address / PMP / KTRR / APRR / EMTE; the auth-failing pointer for PAC; else 0.
-    always_comb begin
-        case (trap_cause_merged)
-            CAUSE_INSTR_MISALIGN: trap_val = pc_target;
-            CAUSE_IFETCH:         trap_val = pc;
-            CAUSE_LOAD_MISALIGN:  trap_val = data_addr_eff;
-            CAUSE_LOAD:           trap_val = data_addr_eff;
-            CAUSE_STORE_MISALIGN: trap_val = data_addr_eff;
-            CAUSE_STORE:          trap_val = data_addr_eff;
-            CAUSE_PAC:            trap_val = rd1;         // the pointer that failed auth
-            CAUSE_KTRR:           trap_val = data_addr_eff;
-            CAUSE_PERM:           trap_val = data_addr_eff;
-            CAUSE_MTE:            trap_val = data_addr_eff;
-            default:              trap_val = 32'd0;
-        endcase
-    end
+    // data-address / PMP / KTRR / APRR / EMTE; the auth-failing pointer for PAC; 0 for the
+    // controller tier. Selected straight from the one-hot tiers rather than re-decoding the
+    // merged cause (which cost ~9 gate levels on the critical path). With no fault the value
+    // is never consumed (mtval/gxf_tval only latch on exc_valid); it is pc_target, exactly what
+    // the old cause-0 decode produced, so `make equiv` can compare the wire exactly.
+    logic s_data;
+    assign s_data   = s_lmis | s_smis | s_ktrr | s_pload | s_pstore | s_mte;
+    assign trap_val = ({32{s_ifetch}}            & pc)
+                    | ({32{s_imis | ~exc_valid}} & pc_target)
+                    | ({32{s_pac}}               & rd1)          // the pointer that failed auth
+                    | ({32{s_data}}              & data_addr_eff);
 
     // CSR write data: register value for CSRRW/S/C, zero-extended zimm for I-variants
     assign csr_wdata = instr[14] ? {27'b0, instr[19:15]} : rd1;
@@ -365,7 +373,10 @@ module riscv_cpu
         .is_gret(is_gret),
         .trap_taken(trap_taken),
         .trap_pc(trap_pc),
-        .csr_write(is_csr & ~trap_taken & ~stall),
+        .exc_pc(exc_pc),
+        .ret_taken(ret_taken),
+        .ret_pc(ret_pc),
+        .csr_req(is_csr & ~stall),
         .csr_addr(instr[31:20]),
         .csr_wdata(csr_wdata),
         .csr_op(instr[14:12]),

@@ -88,8 +88,10 @@ R-type `.insn r opcode, funct3, funct7, rd, rs1, rs2`. Pin operands with explici
 
 ## Fault priority chain (as implemented, `riscv_cpu.sv`)
 
-Highest → lowest, one `else if` each; named tier conditions `f_*` + cumulative `hi*` feed
-both the merge and the full-ladder SVA (audit B2). Standard misalignment tiers 0/4/6 (F8/F9)
+Highest → lowest; named tier conditions `f_*` + cumulative `hi*` feed both the merge and
+the full-ladder SVA (audit B2). The merge is a flat one-hot priority encoder: tier k wins as
+`s_k = f_k & ~hi_{k-1}`, and cause / `trap_val` are AND-OR selects over the `s_k` (perf C1;
+same function as the original if/else ladder, proven by `make equiv`). Standard misalignment tiers 0/4/6 (F8/F9)
 were added after the original Phase-0.4 target; STG participates in the store tier (A2).
 
 ```
@@ -153,7 +155,8 @@ Files: `main.c` + `start.s` + `linker.ld` + `Makefile` (copy from `pac_test`, ch
 ## Style contract (SystemVerilog)
 
 One module per file; `logic` only; `always_comb`/`always_ff`; snake_case; aligned decl columns;
-`localparam` for magic values; priority chains as `if/else if` with a one-line order comment.
+`localparam` for magic values; priority chains as `if/else if` with a one-line order comment (exception: the fault merge
+is a one-hot AND-OR encoder for timing, see § Fault priority chain).
 Comments explain *why* and cite the Apple equivalent + spec section (see `qarma64.sv` header for the bar).
 Docs: terse, table-first; each feature extends `docs/architecture.md` with the KTRR/PAC section
 shape (CSR table, behavior, fault table, priority note) and updates `docs/img/architecture.d2`.

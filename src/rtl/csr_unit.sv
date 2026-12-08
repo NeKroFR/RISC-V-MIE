@@ -15,8 +15,14 @@ module csr_unit
     input  logic        is_gret,
     output logic        trap_taken,
     output logic [31:0] trap_pc,
+    // trap_pc split by arrival time (perf C1), so riscv_cpu can make the late exc_valid the
+    // LAST select into pc_next: exc_pc is the exception vector (from registers only),
+    // ret_taken/ret_pc the non-exception redirects (mret/genter/gexit/gret, from decode).
+    output logic [31:0] exc_pc,
+    output logic        ret_taken,
+    output logic [31:0] ret_pc,
 
-    input  logic        csr_write,
+    input  logic        csr_req,    // is_csr & ~stall; trap gating (-> csr_write) is done here
     input  logic [11:0] csr_addr,
     input  logic [31:0] csr_wdata,
     input  logic [2:0]  csr_op,     // funct3
@@ -117,6 +123,10 @@ module csr_unit
     assign ktrr_locked_out = ktrr_locked;
     assign mte_ctrl_out   = mte_ctrl;
     assign mte_seed_out   = mte_seed;
+    // A CSR write commits only if the instruction doesn't trap (perf C1: the late trap_taken is
+    // applied here, not upstream, so only this out-of-chain consumer waits for it).
+    logic csr_write;
+    assign csr_write      = csr_req & ~trap_taken;
     assign mte_seed_we    = csr_write & (csr_addr == CSR_MTE_SEED);
 
     localparam [31:0] MTVEC_RESET = 32'h00000100;
@@ -284,7 +294,10 @@ module csr_unit
                     mte_status[1]  <= tag_is_store;
                     mte_fault_addr <= tag_fault_addr;
                 end
-            end else if (csr_write) begin
+            end else if (csr_req) begin
+                // csr_req, not csr_write: reaching this branch already implies ~exc_valid,
+                // ~is_mret, ~is_genter, ~(is_gexit & G), ~(is_gret & GT) -- i.e. ~trap_taken --
+                // so the late trap_taken stays out of every CSR register's write path (perf C1).
                 case (csr_addr)
                     // mstatus is WARL to the fields this core defines: MIE[3], MPIE[7], MPP[12:11]
                     // (legal U=00/M=11, else keep old -- F11). All other bits read 0, including
@@ -367,24 +380,25 @@ module csr_unit
         end
     end
 
+    // Exception vector: guarded exception -> guarded handler (Phase 6); normal exception or
+    // nested-guarded (double) fault -> mtvec.
+    assign exc_pc    = (G && !GT) ? gxf_tvec : mtvec;
+    assign ret_taken = is_mret || is_genter || (is_gexit & G) || (is_gret & GT);
     always_comb begin
-        trap_taken = exc_valid || is_mret || is_genter || (is_gexit & G) || (is_gret & GT);
-
-        if (exc_valid && G && !GT)
-            trap_pc = gxf_tvec;                    // Phase 6: guarded exception -> guarded handler
-        else if (exc_valid)
-            trap_pc = mtvec;                       // normal exception, or nested-guarded (double) fault
-        else if (is_mret)
-            trap_pc = mepc;
+        if (is_mret)
+            ret_pc = mepc;
         else if (is_genter)
-            trap_pc = gxf_vec;
+            ret_pc = gxf_vec;
         else if (is_gexit & G)
-            trap_pc = {gxf_ret[31:2], 2'b00};
+            ret_pc = {gxf_ret[31:2], 2'b00};
         else if (is_gret & GT)
-            trap_pc = gxf_epc;                     // Phase 6: resume faulted guarded code
+            ret_pc = gxf_epc;                      // Phase 6: resume faulted guarded code
         else
-            trap_pc = 32'b0;
+            ret_pc = 32'b0;
     end
+    // Exceptions take priority over the instruction's own redirect.
+    assign trap_taken = exc_valid || ret_taken;
+    assign trap_pc    = exc_valid ? exc_pc : ret_pc;
 
     // SVA (Phase V.2): the one-way-lock invariants that make these CSRs security-load-
     // bearing, checked every cycle so a future refactor can't silently weaken them.
