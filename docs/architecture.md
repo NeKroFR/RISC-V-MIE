@@ -12,7 +12,7 @@ Simulated via Verilator with DPI-C for UART I/O.
 | Extension | Instructions |
 |-----------|-------------|
 | RV32I | ADD, SUB, AND, OR, XOR, SLL, SRL, SRA, SLT, SLTU + immediate variants, LB/H/W/BU/HU, SB/H/W, BEQ/NE/LT/GE/LTU/GEU, JAL, JALR, LUI, AUIPC, ECALL, EBREAK, FENCE (NOP), MRET |
-| RV32M | MUL, MULH, MULHSU, MULHU, DIV, DIVU, REM, REMU (iterative, `muldiv_unit`, 32-cycle) |
+| RV32M | MUL, MULH, MULHSU, MULHU, DIV, DIVU, REM, REMU (iterative, `muldiv_unit`, 18 cycles, constant-time) |
 | Zicsr | CSRRW, CSRRS, CSRRC, CSRRWI, CSRRSI, CSRRCI |
 | Custom-0 (PAC) | PACIA, PACDA, AUTIA, AUTDA |
 | Custom-1 (MTE) | IRG, STG, LDG |
@@ -84,7 +84,7 @@ Handles UART TX/RX and the exit mechanism. IMEM supports both read and write pat
 CPU core. PC logic, immediate decoder, controller/ALU/regfile/CSR/PMP/QARMA/muldiv
 instantiation, load extension (LB/LH/LBU/LHU alignment), store alignment (SB/SH byte
 enables), branch resolution, PMP + PAC + KTRR fault merge, result mux, and stall gating.
-The QARMA-64 (PAC, 7 cycles) and `muldiv_unit` (RV32M, 32 cycles) engines each stall the
+The QARMA-64 (PAC, 7 cycles) and `muldiv_unit` (RV32M, 18 cycles) engines each stall the
 pipeline while running. KTRR fault check is inline (two comparators, no separate module).
 
 ### `controller.sv`
@@ -100,10 +100,14 @@ critical path). Purely combinational.
 
 ### `muldiv_unit.sv`
 Iterative RV32M multiply/divide on the stall path, mirroring QARMA's `start`/`valid`/`busy`
-handshake. 32 cycles: shift-add for MUL/MULH{,SU,U}; restoring division for DIV{,U}/REM{,U},
-with sign fix-up and the spec's divide-by-zero / signed-overflow special cases resolved at
-latch time. One 64-bit add (multiply) or 33-bit subtract (divide) per cycle — a normal
-datapath adder depth, versus the old single-cycle 32-deep combinational multiply.
+handshake. 32 shift-add steps for MUL/MULH{,SU,U} or restoring-division steps for
+DIV{,U}/REM{,U}, run **two per cycle** (perf C4: radix-4 by chaining the radix-2 step), so
+18 cycles per M-op (1 latch + 16 iterations + 1 result; was 34). Sign fix-up and the spec's
+divide-by-zero / signed-overflow special cases are resolved at latch time. **Constant-time:**
+the latency is the same for every operand value, including the special cases (no early
+termination), so M-ops leave no operand-dependent timing channel. Two 64-bit adds (multiply)
+or two 33-bit subtracts (divide) in series per cycle: 29 levels, well under the core's
+critical path (`make synth-top`).
 
 ### `reg_file.sv`
 32×32-bit register file. 2 async read ports (rs1, rs2) + 1 extra read port (rd_addr2/rd3
@@ -626,8 +630,8 @@ CSR writes, **and trap entry** (audit B1: a fault coincident with a stall must w
 stall to clear, else re-firing trap entry each frozen cycle corrupts `mstatus`/`mepc`).
 Driven by two multi-cycle units sharing the same handshake:
 `stall = (is_pac & ~qarma_valid) | (is_muldiv & ~muldiv_valid)`.
-QARMA-64 (PAC) freezes the pipeline for 6 cycles (7 including the retiring cycle); `muldiv_unit` (RV32M) for 32 (one
-shift-add / restoring-division step per cycle). Each latches its operands on a `start`
+QARMA-64 (PAC) freezes the pipeline for 6 cycles (7 including the retiring cycle); `muldiv_unit` (RV32M) for 17 (two
+shift-add / restoring-division steps per cycle). Each latches its operands on a `start`
 pulse and pulses `valid` for one cycle when the result is ready, at which point `stall`
 drops and the instruction retires.
 

@@ -5,7 +5,10 @@
 // gate levels vs the security stack's ~27-49). This moves it onto the existing pipeline
 // stall, the same way QARMA-64 already does for PAC: a `start` pulse latches the operands,
 // `busy` freezes the pipeline, and `valid` pulses for one cycle when the result is ready.
-// 32 shift-add / restoring-division steps, so 32 stall cycles per M-op.
+// 32 shift-add / restoring-division steps, run TWO per cycle (perf C4: radix-4 by chaining
+// the radix-2 step), so 16 iterations: 18 cycles per M-op including the latch and result
+// cycles (was 34). Latency is the same for every operand value, including div-by-zero and
+// overflow -- no early termination, so no operand-dependent timing side channel.
 //
 // funct3 op map: 000 MUL, 001 MULH, 010 MULHSU, 011 MULHU,
 //                100 DIV, 101 DIVU, 110 REM,    111 REMU.
@@ -21,7 +24,7 @@ module muldiv_unit (
     output logic        busy
 );
 
-    localparam int ITER = 32;
+    localparam int ITER = 16;   // iterations of two radix-2 steps each (32 steps total)
 
     // --- Operand analysis (combinational, valid on the start cycle) -------------------
     logic is_div, signed_div;
@@ -65,10 +68,29 @@ module muldiv_unit (
     logic [31:0] quot, divisor_r; // divide: quotient / divisor magnitude
     logic [31:0] rem;           // divide: partial remainder
 
-    // Restoring-division trial subtract (one bit per cycle).
-    logic [32:0] rem_sh, diff;
-    assign rem_sh = {rem, quot[31]};
-    assign diff   = rem_sh - {1'b0, divisor_r};
+    // One restoring-division step: shift the next dividend bit into the partial remainder,
+    // trial-subtract the divisor, keep the difference and set the quotient bit if it fits.
+    // Returns {rem', quot'}.
+    function automatic [63:0] div_step(input [31:0] r, input [31:0] q, input [31:0] d);
+        logic [32:0] r_sh, df;
+        r_sh = {r, q[31]};
+        df   = r_sh - {1'b0, d};
+        if (~df[32]) div_step = {df[31:0],   q[30:0], 1'b1};   // rem_sh >= divisor
+        else         div_step = {r_sh[31:0], q[30:0], 1'b0};
+    endfunction
+
+    // One shift-add multiply step. Returns {acc', mcand', mplier'}.
+    function automatic [159:0] mul_step(input [63:0] ac, input [63:0] mc, input [31:0] mp);
+        mul_step = {(mp[0] ? ac + mc : ac), mc << 1, {1'b0, mp[31:1]}};
+    endfunction
+
+    // Two steps per cycle, chained combinationally.
+    logic [63:0]  div_1, div_2;
+    logic [159:0] mul_1, mul_2;
+    assign div_1 = div_step(rem, quot, divisor_r);
+    assign div_2 = div_step(div_1[63:32], div_1[31:0], divisor_r);
+    assign mul_1 = mul_step(acc, mcand, mplier);
+    assign mul_2 = mul_step(mul_1[159:96], mul_1[95:32], mul_1[31:0]);
 
     always_ff @(posedge clk) begin
         if (reset) begin
@@ -98,17 +120,12 @@ module muldiv_unit (
             end else begin
                 counter <= counter + 6'd1;
                 if (is_div_r) begin
-                    if (~diff[32]) begin                 // rem_sh >= divisor
-                        rem  <= diff[31:0];
-                        quot <= {quot[30:0], 1'b1};
-                    end else begin
-                        rem  <= rem_sh[31:0];
-                        quot <= {quot[30:0], 1'b0};
-                    end
+                    rem  <= div_2[63:32];
+                    quot <= div_2[31:0];
                 end else begin
-                    if (mplier[0]) acc <= acc + mcand;
-                    mcand  <= mcand << 1;
-                    mplier <= {1'b0, mplier[31:1]};
+                    acc    <= mul_2[159:96];
+                    mcand  <= mul_2[95:32];
+                    mplier <= mul_2[31:0];
                 end
             end
         end
