@@ -147,12 +147,12 @@ module pmp_unit (
     assign data_r_eff  = data_remapped[0]  & data_mask[0];
     assign data_w_eff  = data_remapped[1]  & data_mask[1];
 
-    // Permission check. SPRR remap then APRR mask gate the effective R/W/X before this
-    // check runs; reset values (sprr_en=0, aprr_mask=all-1s) reproduce plain PMP exactly.
-    logic raw_load_fault, raw_store_fault;
+    // Instruction fetch permission check. SPRR remap then APRR mask gate the effective X;
+    // reset values (sprr_en=0, aprr_mask=all-1s) reproduce plain PMP exactly. Overlay denial
+    // here still reports cause 1, not 26 (see riscv_cpu.sv) -- fetch faults aren't split into
+    // a separate overlay cause. (pc comes straight from a register, so this side is not on
+    // the critical path and keeps the simple select-then-remap form.)
     always_comb begin
-        // Instruction fetch. Overlay denial here still reports cause 1, not 26 (see
-        // riscv_cpu.sv) -- fetch faults aren't split into a separate overlay cause.
         if (instr_found) begin
             if (priv_mode == 2'b11)
                 pmp_instr_fault = instr_l & ~instr_x_eff;
@@ -162,33 +162,77 @@ module pmp_unit (
             // No match: deny U-mode only if PMP is active
             pmp_instr_fault = (priv_mode == 2'b00) & any_active;
         end
+    end
 
-        // Load
-        if (data_found) begin
-            if (priv_mode == 2'b11) begin
-                raw_load_fault = data_read & data_l & ~data_r;
-                pmp_load_fault = data_read & data_l & ~data_r_eff;
-            end else begin
-                raw_load_fault = data_read & ~data_r;
-                pmp_load_fault = data_read & ~data_r_eff;
-            end
-        end else begin
-            raw_load_fault = data_read & (priv_mode == 2'b00) & any_active;
-            pmp_load_fault = raw_load_fault;
+    // Data permission check, timing-restructured (perf C2). SPRR remap and APRR mask depend
+    // only on CSR state, never on the address, so they are applied PER ENTRY in parallel with
+    // address generation: each entry's load/store denial (with overlays: *_fault_ent; raw
+    // PMP only: *_raw_ent) is ready long before the address is. The address then only drives
+    // match -> one-hot first-match select -> AND-OR, instead of match -> priority select ->
+    // SPRR LUT -> APRR mask -> compare in series. Same function as the selected-entry form
+    // (kept below as ref_* and asserted equal; `make equiv` proves it against the original).
+    // M-mode is bound only by locked entries; U-mode by every matched entry.
+    logic       m_mode;
+    logic [2:0] ent_code   [4];
+    logic [2:0] ent_remap  [4];
+    logic       ld_fault_ent [4], st_fault_ent [4], ld_raw_ent [4], st_raw_ent [4];
+    logic       data_sel   [4];   // one-hot: entry j is the first (lowest-index) data match
+    assign m_mode = (priv_mode == 2'b11);
+    generate
+        for (i = 0; i < 4; i++) begin : pmp_data_perm
+            assign ent_code[i]     = {X[i], W[i], R[i]};
+            assign ent_remap[i]    = sprr_en ? (sprr_lut[ent_code[i]*3 +: 3] & ent_code[i]) : ent_code[i];
+            assign ld_raw_ent[i]   = (L[i] | ~m_mode) & ~R[i];
+            assign st_raw_ent[i]   = (L[i] | ~m_mode) & ~W[i];
+            assign ld_fault_ent[i] = (L[i] | ~m_mode) & ~(ent_remap[i][0] & aprr_mask[i*3]);
+            assign st_fault_ent[i] = (L[i] | ~m_mode) & ~(ent_remap[i][1] & aprr_mask[i*3 + 1]);
         end
+    endgenerate
+    assign data_sel[0] = data_match[0];
+    assign data_sel[1] = data_match[1] & ~data_match[0];
+    assign data_sel[2] = data_match[2] & ~data_match[1] & ~data_match[0];
+    assign data_sel[3] = data_match[3] & ~data_match[2] & ~data_match[1] & ~data_match[0];
 
-        // Store
+    // No match: deny U-mode only if PMP is active.
+    logic nomatch_deny;
+    assign nomatch_deny = ~data_found & (priv_mode == 2'b00) & any_active;
+
+    logic raw_load_fault, raw_store_fault;
+    assign pmp_load_fault  = data_read  & ((data_sel[0] & ld_fault_ent[0]) | (data_sel[1] & ld_fault_ent[1])
+                                         | (data_sel[2] & ld_fault_ent[2]) | (data_sel[3] & ld_fault_ent[3])
+                                         | nomatch_deny);
+    assign pmp_store_fault = data_write & ((data_sel[0] & st_fault_ent[0]) | (data_sel[1] & st_fault_ent[1])
+                                         | (data_sel[2] & st_fault_ent[2]) | (data_sel[3] & st_fault_ent[3])
+                                         | nomatch_deny);
+    assign raw_load_fault  = data_read  & ((data_sel[0] & ld_raw_ent[0]) | (data_sel[1] & ld_raw_ent[1])
+                                         | (data_sel[2] & ld_raw_ent[2]) | (data_sel[3] & ld_raw_ent[3])
+                                         | nomatch_deny);
+    assign raw_store_fault = data_write & ((data_sel[0] & st_raw_ent[0]) | (data_sel[1] & st_raw_ent[1])
+                                         | (data_sel[2] & st_raw_ent[2]) | (data_sel[3] & st_raw_ent[3])
+                                         | nomatch_deny);
+
+    // Reference: the original selected-entry formulation (match -> priority select -> SPRR ->
+    // APRR -> compare), the readable spec of the data check. Feeds only the asserts below, so
+    // synthesis drops it; simulation checks the fast path against it on every input change.
+    logic ref_load_fault, ref_store_fault, ref_raw_load_fault, ref_raw_store_fault;
+    always_comb begin
         if (data_found) begin
             if (priv_mode == 2'b11) begin
-                raw_store_fault = data_write & data_l & ~data_w;
-                pmp_store_fault = data_write & data_l & ~data_w_eff;
+                ref_raw_load_fault  = data_read  & data_l & ~data_r;
+                ref_load_fault      = data_read  & data_l & ~data_r_eff;
+                ref_raw_store_fault = data_write & data_l & ~data_w;
+                ref_store_fault     = data_write & data_l & ~data_w_eff;
             end else begin
-                raw_store_fault = data_write & ~data_w;
-                pmp_store_fault = data_write & ~data_w_eff;
+                ref_raw_load_fault  = data_read  & ~data_r;
+                ref_load_fault      = data_read  & ~data_r_eff;
+                ref_raw_store_fault = data_write & ~data_w;
+                ref_store_fault     = data_write & ~data_w_eff;
             end
         end else begin
-            raw_store_fault = data_write & (priv_mode == 2'b00) & any_active;
-            pmp_store_fault = raw_store_fault;
+            ref_raw_load_fault  = data_read  & (priv_mode == 2'b00) & any_active;
+            ref_load_fault      = ref_raw_load_fault;
+            ref_raw_store_fault = data_write & (priv_mode == 2'b00) & any_active;
+            ref_store_fault     = ref_raw_store_fault;
         end
     end
 
@@ -212,6 +256,11 @@ module pmp_unit (
         assert (!perm_overlay || pmp_load_fault || pmp_store_fault);
         assert (!(perm_overlay & pmp_load_fault)  || !raw_load_fault);
         assert (!(perm_overlay & pmp_store_fault) || !raw_store_fault);
+        // perf C2: the per-entry fast path equals the selected-entry reference exactly.
+        assert (pmp_load_fault  == ref_load_fault);
+        assert (pmp_store_fault == ref_store_fault);
+        assert (raw_load_fault  == ref_raw_load_fault);
+        assert (raw_store_fault == ref_raw_store_fault);
     end
 
 endmodule

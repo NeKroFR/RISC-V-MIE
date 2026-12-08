@@ -60,12 +60,13 @@ adders, structure-preserving `abc -fast`; relative, not ns). See `devdocs/perf/`
 
 | | levels |
 |---|---:|
-| Whole core, all features | **69** (was 82 before perf C1) |
+| Whole core, all features | **62** (82 at baseline; 69 after perf C1, 62 after C2) |
 | Whole core, security tied off | 52 |
-| Data address ready (`mem_addr`) | 34 |
+| Data address ready (`mem_addr`) | 33 |
 
-Path: `instr` → decode → regfile → ALU add → `mem_addr` → PMP match + first-match →
-SPRR LUT → APRR mask → load/store fault (MTE tag compare in parallel) → fault merge →
+Path: `instr` → decode → regfile → ALU add → `mem_addr` → PMP match → one-hot first-match →
+AND-OR of per-entry denials (SPRR/APRR pre-applied per entry, perf C2) → load/store fault
+(MTE tag compare in parallel) → fault merge →
 `exc_valid` → `pc_next` / CSR trap state / `mtval`. The fault merge is a flat one-hot
 priority encoder (`s_k = f_k & ~hi_{k-1}`, AND-OR cause and `trap_val` selects), so the
 late PMP tiers are ~2 gates from its outputs, and `exc_valid` is the last select into
@@ -134,6 +135,14 @@ Combinational PMP checker. 4 entries, checks PC (fetch) and the effective data a
 Also composes the matched entry's raw R/W/X through SPRR's remap LUT (§ SPRR) and then
 APRR's AND-mask (§ APRR) before the fault decision, and reports `perm_overlay` when either
 overlay (not raw PMP) is what caused a load/store denial.
+
+For data accesses the SPRR remap and APRR mask are applied **per entry, from CSR state only**,
+in parallel with address generation (perf C2): each entry's load/store denial (with and without
+overlays) is ready before the address is, so the address only drives match → one-hot
+first-match → AND-OR. The original selected-entry formulation (select the matched entry, then
+remap, mask, compare) is kept in the module as `ref_*`, asserted equal to the fast path in
+simulation, and `make equiv` proves the rewrite equivalent. The fetch side (`pc` comes straight
+from a register, off the critical path) keeps the select-then-remap form.
 
 ### `mie_pkg.sv`
 Shared package: trap-cause and custom-CSR-address localparams, the MTE pointer-tag mask,
