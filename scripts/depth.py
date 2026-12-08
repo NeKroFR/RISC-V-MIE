@@ -9,11 +9,12 @@
 #   --top-n N    show the N deepest endpoints (default 15)
 #   --grep RE    only endpoints whose name matches RE
 #   --trace NAME print the full named path into endpoint NAME (repeatable)
+#   --nets A,B   print the arrival depth (max over bits) of named internal nets A, B, ...
 import json, re, sys
 from collections import defaultdict
 
 argv = sys.argv[1:]
-opts = {"top_n": 15, "grep": None, "trace": []}
+opts = {"top_n": 15, "grep": None, "trace": [], "nets": []}
 pos = []
 i = 0
 while i < len(argv):
@@ -21,6 +22,7 @@ while i < len(argv):
     if a == "--top-n": opts["top_n"] = int(argv[i + 1]); i += 2
     elif a == "--grep": opts["grep"] = re.compile(argv[i + 1]); i += 2
     elif a == "--trace": opts["trace"].append(argv[i + 1]); i += 2
+    elif a == "--nets": opts["nets"] += argv[i + 1].split(","); i += 2
     else: pos.append(a); i += 1
 
 data = json.load(open(pos[0]))
@@ -128,3 +130,10 @@ for want in opts["trace"]:
         print(f"\n(no endpoint matching {want!r})"); continue
     dep, ep, b = hits[0]
     print(f"\npath into {ep} (depth {dep}):\n  " + "\n  -> ".join(trace(b)))
+
+if opts["nets"]:
+    print("\nnet arrival depth:")
+    for nm in opts["nets"]:
+        nn = mod["netnames"].get(nm)
+        bits = [b for b in (nn["bits"] if nn else []) if not isinstance(b, str)]
+        print(f"  {nm:28s} {max(map(d, bits)) if bits else '(optimized away / constant)'}")

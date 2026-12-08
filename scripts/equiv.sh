@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+# make equiv -- formal equivalence of the working-tree core against a git ref (default HEAD).
+#
+# For refactors that keep every register and only restructure combinational logic (e.g. the
+# fault-merge / PMP depth work): both versions of riscv_cpu are flattened, registers are
+# matched by name, and yosys proves every matched register's next-state input and every
+# output port are the same function of the registers + inputs (`equiv_simple`, then
+# `equiv_induct` for anything left). Exit 0 iff all equivalence points are proven.
+#
+# Soundness notes. Every same-named wire is a cut point (a shared free variable), so a refactor
+# that relies on an invariant BETWEEN named signals can be reported "not equivalent" spuriously,
+# never the reverse. No `-undef`: a black box's outputs are undriven, and with -undef an X in
+# gold is a don't-care, which made almost every proof vacuous (caught by mutation testing).
+# Registers are matched by name; the script fails if a gold register has no gate match.
+#
+# Not for changes that alter cycle timing (PAC/M-ext latency): those have different state
+# machines by design and are checked by the KAT / riscv-tests / programs instead.
+#
+# Usage: scripts/equiv.sh [git-ref]
+set -uo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
+REF="${1:-HEAD}"
+YOSYS="$(command -v yowasp-yosys || command -v yosys || true)"
+[ -n "$YOSYS" ] || { echo "yosys not found (pip install yowasp-yosys)"; exit 2; }
+W=".synth_eq"   # under the repo: the yowasp sandbox only sees the cwd
+rm -rf "$W"; mkdir -p "$W/gold_src"
+[ -n "${KEEP:-}" ] || trap 'rm -rf "$W"' EXIT   # KEEP=1 keeps the work dir
+MODS="mie_pkg alu controller csr_unit mte_unit muldiv_unit pmp_unit qarma64 reg_file riscv_cpu"
+for m in $MODS; do git show "$REF:src/rtl/$m.sv" > "$W/gold_src/$m.sv" || exit 2; done
+python3 scripts/ys_pp.py "$W/gold" $(for m in $MODS; do printf '%s ' "$W/gold_src/$m.sv"; done)
+# Modules the refactors don't touch are black-boxed (their huge cones -- the 4096-entry tag RAM,
+# the QARMA rounds -- otherwise make the SAT calls crawl). Sound: equiv_make cuts at every
+# same-named wire, so a black box's inputs are proof obligations and its outputs are shared.
+# Clear BBOX (BBOX= scripts/equiv.sh) when one of these modules itself is refactored.
+BBOX="${BBOX-mte_unit qarma64 muldiv_unit reg_file}"
+GATE="${GATE:-src/rtl}"   # override to check a scratch copy
+python3 scripts/ys_pp.py "$W/gate" $(for m in $MODS; do printf "%s " "$GATE/$m.sv"; done)
+
+side() {   # $1 = gold|gate
+    printf 'read_verilog -sv %s\n' "$(for m in $MODS; do printf '%s ' "$W/$1/$m.sv"; done)"
+    cat <<EOF
+hierarchy -top riscv_cpu
+${BBOX:+blackbox $BBOX}
+proc; chformal -remove; flatten; memory_map; opt_clean
+rename riscv_cpu $1
+write_json $W/$1.json
+design -stash $1
+EOF
+}
+{
+    side gold; side gate
+    cat <<EOF
+design -copy-from gold -as gold gold
+design -copy-from gate -as gate gate
+equiv_make gold gate equiv
+hierarchy -top equiv
+opt_clean
+equiv_simple
+equiv_induct
+equiv_status -assert
+EOF
+} > "$W/eq.ys"
+
+echo "== equivalence: working tree vs $REF (riscv_cpu, flattened) =="
+# Registers are matched by NAME; a register renamed in the gate would silently go unchecked,
+# so every gold register must exist in the gate (checked after the run, from the netlists).
+regcheck() {
+    python3 - "$W/gold.json" "$W/gate.json" <<'PY'
+import json, sys
+def regs(p, top):
+    m = json.load(open(p))["modules"][top]
+    q = set()
+    for c in m["cells"].values():
+        if "dff" in c["type"].lower() or "dlatch" in c["type"].lower():
+            q.update(b for b in c["connections"]["Q"] if not isinstance(b, str))
+    return {n for n, nn in m["netnames"].items()
+            if not n.startswith("$") and any(b in q for b in nn["bits"] if not isinstance(b, str))}
+g, t = regs(sys.argv[1], "gold"), regs(sys.argv[2], "gate")
+miss = sorted(g - t)
+print(f"  registers: {len(g)} in gold, {len(g & t)} matched in gate")
+if miss:
+    print("  UNMATCHED gold registers (renamed? they are NOT checked):", " ".join(miss[:20]))
+    sys.exit(1)
+PY
+}
+if "$YOSYS" "$W/eq.ys" > "$W/eq.log" 2>&1 && regcheck; then
+    grep -E "Found [0-9]+ \\\$equiv cells|Of those cells [0-9]+ are proven" "$W/eq.log" | tail -2 | sed 's/^/  /'
+    echo "== EQUIVALENT =="
+else
+    grep -E "Found [0-9]+ \\\$equiv|proven|unproven|ERROR" "$W/eq.log" | head -20 | sed 's/^/  /'
+    cp "$W/eq.log" .equiv-fail.log && echo "  full log: .equiv-fail.log"
+    echo "== NOT PROVEN EQUIVALENT =="
+    exit 1
+fi

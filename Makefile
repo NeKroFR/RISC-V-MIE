@@ -12,6 +12,7 @@ help:
 	@echo "  synth-top     Whole-core depth per endpoint + per-feature variants (~1-3 min)"
 	@echo "  opbench       Per-op-class latency in cycles (PAC, MUL/DIV, traps, GXF, MTE)"
 	@echo "  profile       Cycle breakdown per program (stalls, traps, loads/stores)"
+	@echo "  equiv         Formal equivalence of the working-tree core vs REF (default HEAD)"
 	@echo "  clean         Remove build artifacts (hex, sim model, .synth_work)"
 	@echo "  help          Show this list"
 	@echo ""
@@ -57,10 +58,15 @@ opbench:
 profile:
 	@bash scripts/profile.sh $(T)
 
+# Formal equivalence (yosys equiv_*) of riscv_cpu vs a git ref, for register-preserving
+# refactors. REF=<git-ref> to pick the gold side; BBOX= to un-blackbox the leaf engines.
+equiv:
+	@bash scripts/equiv.sh $(or $(REF),HEAD)
+
 clean:
 	cd $(PROGRAM) && make clean
 	rm -f imem.hex dmem.hex
 	rm -rf .synth_work .synth_top
 	cd sim/verilator && make clean
 
-.PHONY: all help build-program sim test bench bench-regen synth synth-top opbench profile clean
+.PHONY: all help build-program sim test bench bench-regen synth synth-top opbench profile equiv clean

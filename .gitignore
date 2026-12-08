@@ -7,3 +7,5 @@ programs/riscv-tests/build/
 *.o
 .synth_work/
 .synth_top/
+.synth_eq/
+.equiv-fail.log
