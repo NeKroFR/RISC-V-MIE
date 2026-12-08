@@ -63,34 +63,49 @@ module muldiv_unit (
     logic        is_div_r, hi_r, op1_r, prod_neg_r, neg_q_r, neg_r_r, special_r;
     logic [31:0] special_val_r;
 
-    logic [63:0] acc, mcand;    // multiply: accumulator + shifting multiplicand
-    logic [31:0] mplier;        // multiply: shifting multiplier
+    // Multiply: classic {hi, lo} product register. lo starts as the multiplier and shifts
+    // right as product bits arrive; only the high half is ever added to, so each step is a
+    // 33-bit add, not a 64-bit one (perf C4).
+    logic [31:0] prod_hi, prod_lo, mcand;
     logic [31:0] quot, divisor_r; // divide: quotient / divisor magnitude
+    logic [33:0] divisor3_r;      // divide: 3 * divisor magnitude, for the radix-4 digit select
     logic [31:0] rem;           // divide: partial remainder
 
-    // One restoring-division step: shift the next dividend bit into the partial remainder,
-    // trial-subtract the divisor, keep the difference and set the quotient bit if it fits.
-    // Returns {rem', quot'}.
-    function automatic [63:0] div_step(input [31:0] r, input [31:0] q, input [31:0] d);
-        logic [32:0] r_sh, df;
-        r_sh = {r, q[31]};
-        df   = r_sh - {1'b0, d};
-        if (~df[32]) div_step = {df[31:0],   q[30:0], 1'b1};   // rem_sh >= divisor
-        else         div_step = {r_sh[31:0], q[30:0], 1'b0};
+    // One radix-4 restoring-division step (two quotient bits): shift the next two dividend
+    // bits into the partial remainder (r4 = 4*rem + 2 bits < 4*divisor, since rem < divisor),
+    // trial-subtract 1x, 2x and 3x the divisor IN PARALLEL, and take the largest multiple that
+    // fits as the quotient digit. Same quotient/remainder as two radix-2 restoring steps
+    // (restoring division is unique), but one subtract deep instead of two chained ones,
+    // whose first sign bit would gate the second. Returns {rem', quot'}.
+    function automatic [63:0] div_step4(input [31:0] r, input [31:0] q, input [31:0] d,
+                                        input [33:0] d3);
+        logic [33:0] r4;
+        logic [34:0] t1, t2, t3;
+        r4 = {r, q[31:30]};
+        t1 = {1'b0, r4} - {3'b0, d};
+        t2 = {1'b0, r4} - {2'b0, d, 1'b0};
+        t3 = {1'b0, r4} - {1'b0, d3};
+        if      (~t3[34]) div_step4 = {t3[31:0], q[29:0], 2'd3};
+        else if (~t2[34]) div_step4 = {t2[31:0], q[29:0], 2'd2};
+        else if (~t1[34]) div_step4 = {t1[31:0], q[29:0], 2'd1};
+        else              div_step4 = {r4[31:0], q[29:0], 2'd0};
     endfunction
 
-    // One shift-add multiply step. Returns {acc', mcand', mplier'}.
-    function automatic [159:0] mul_step(input [63:0] ac, input [63:0] mc, input [31:0] mp);
-        mul_step = {(mp[0] ? ac + mc : ac), mc << 1, {1'b0, mp[31:1]}};
+    // One shift-add multiply step: add the multiplicand into the high half if the current
+    // multiplier bit (lo[0]) is set, then shift {carry, hi, lo} right by one. Returns {hi', lo'}.
+    function automatic [63:0] mul_step(input [31:0] hi, input [31:0] lo, input [31:0] mc);
+        logic [32:0] sum;
+        sum      = {1'b0, hi} + (lo[0] ? {1'b0, mc} : 33'b0);
+        mul_step = {sum[32:1], sum[0], lo[31:1]};
     endfunction
 
-    // Two steps per cycle, chained combinationally.
-    logic [63:0]  div_1, div_2;
-    logic [159:0] mul_1, mul_2;
-    assign div_1 = div_step(rem, quot, divisor_r);
-    assign div_2 = div_step(div_1[63:32], div_1[31:0], divisor_r);
-    assign mul_1 = mul_step(acc, mcand, mplier);
-    assign mul_2 = mul_step(mul_1[159:96], mul_1[95:32], mul_1[31:0]);
+    // Two quotient / product bits per cycle: the multiply chains two radix-2 steps (their
+    // carry chains overlap), the divide takes one radix-4 step.
+    logic [63:0]  div_2;
+    logic [63:0]  mul_1, mul_2;
+    assign div_2 = div_step4(rem, quot, divisor_r, divisor3_r);
+    assign mul_1 = mul_step(prod_hi, prod_lo, mcand);
+    assign mul_2 = mul_step(mul_1[63:32], mul_1[31:0], mcand);
 
     always_ff @(posedge clk) begin
         if (reset) begin
@@ -107,12 +122,13 @@ module muldiv_unit (
             neg_r_r       <= a_neg_in;                // remainder takes the dividend's sign
             special_r     <= special;
             special_val_r <= special_val;
-            acc           <= 64'b0;
-            mcand         <= {32'b0, mag_a};
-            mplier        <= mag_b;
+            prod_hi       <= 32'b0;
+            prod_lo       <= mag_b;                   // multiplier magnitude
+            mcand         <= mag_a;
             rem           <= 32'b0;
             quot          <= mag_a;                   // dividend magnitude
             divisor_r     <= mag_b;
+            divisor3_r    <= {2'b0, mag_b} + {1'b0, mag_b, 1'b0};
         end else if (running) begin
             if (counter == ITER[5:0]) begin
                 running <= 1'b0;
@@ -123,9 +139,8 @@ module muldiv_unit (
                     rem  <= div_2[63:32];
                     quot <= div_2[31:0];
                 end else begin
-                    acc    <= mul_2[159:96];
-                    mcand  <= mul_2[95:32];
-                    mplier <= mul_2[31:0];
+                    prod_hi <= mul_2[63:32];
+                    prod_lo <= mul_2[31:0];
                 end
             end
         end
@@ -134,7 +149,7 @@ module muldiv_unit (
     // --- Result (combinational on the valid cycle) -----------------------------------
     logic [63:0] prod_full;
     logic [31:0] mul_res, q_signed, r_signed, div_res, normal;
-    assign prod_full = prod_neg_r ? -acc : acc;
+    assign prod_full = prod_neg_r ? -{prod_hi, prod_lo} : {prod_hi, prod_lo};
     assign mul_res   = hi_r ? prod_full[63:32] : prod_full[31:0];
     assign q_signed  = neg_q_r ? -quot : quot;
     assign r_signed  = neg_r_r ? -rem  : rem;

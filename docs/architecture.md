@@ -105,9 +105,11 @@ DIV{,U}/REM{,U}, run **two per cycle** (perf C4: radix-4 by chaining the radix-2
 18 cycles per M-op (1 latch + 16 iterations + 1 result; was 34). Sign fix-up and the spec's
 divide-by-zero / signed-overflow special cases are resolved at latch time. **Constant-time:**
 the latency is the same for every operand value, including the special cases (no early
-termination), so M-ops leave no operand-dependent timing channel. Two 64-bit adds (multiply)
-or two 33-bit subtracts (divide) in series per cycle: 29 levels, well under the core's
-critical path (`make synth-top`).
+termination), so M-ops leave no operand-dependent timing channel. Multiply uses a `{hi, lo}`
+product register (33-bit add per step, two chained steps per cycle); divide takes one
+radix-4 restoring step per cycle, trial-subtracting 1x/2x/3x the divisor in parallel (3x is
+latched at start) and keeping the largest that fits. That is one subtract deep, not two
+chained ones. 24-28 levels per cycle, well under the core's critical path (`make synth-top`).
 
 ### `reg_file.sv`
 32×32-bit register file. 2 async read ports (rs1, rs2) + 1 extra read port (rd_addr2/rd3
