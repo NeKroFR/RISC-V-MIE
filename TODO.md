@@ -12,10 +12,18 @@ A5 (second KAT vector + PAC margins), B4 (M-extension + misalignment coverage), 
 made iterative — see below), B5 (`tag_ram` power-on init), T3 (combined-fault priority test,
 `programs/combined_fault/`).
 
-B3 (critical path): `make synth` (yowasp-yosys `ltp`) found the combinational M-extension
-MUL/DIV in `alu.sv` was the core's critical path by ~20x (1060 gate levels vs the security
-stack's 27-49). Fixed by moving RV32M to the iterative `muldiv_unit` on the stall path: core
-path 1060 -> 121 (one datapath adder). `make synth` is the repeatable check.
+B3 (critical path): RV32M moved off the single-cycle path into the iterative `muldiv_unit`.
+Perf pass (2026-12-08, `devdocs/perf/REPORT.md`): first whole-core depth measurement
+(`make synth-top`); critical path 82 -> 62 levels (fault merge flattened, SPRR/APRR applied per
+PMP entry off the address path), PAC 15 -> 7 cycles, RV32M 34 -> 18 cycles (constant-time),
+`make equiv` formal-equivalence gate. Note: `make synth`'s default abc inflates adders ~4x; use
+`make synth-top` for timing decisions.
+
+Open (perf follow-ups, ranked in devdocs/perf/REPORT.md):
+
+- Regenerate the bench baseline for pac_test / mul_test / stall_trap_test (faster now; awaiting OK).
+- Dedicated AGU adder; 3 QARMA steps/cycle; radix-16 M-ext.
+- Add a test for an APRR R-mask on a load (coverage gap found by mutation testing).
 
 Remaining (environment-limited, not code gaps):
 
@@ -23,4 +31,4 @@ Remaining (environment-limited, not code gaps):
   `riscv_tests` in `make test`, 2 excluded by design — see `programs/riscv-tests/vendor/NOTICE.md`).
 - Formal STA (real ns / Fmax) on a target PDK or FPGA — needs synthesis+timing tooling and a
   cell library. The relative logic-depth pass (`make synth`) is done and the critical path is
-  fixed; nanosecond sign-off is out of scope for this behavioral-sim environment.
+  measured whole-core by `make synth-top`; nanosecond sign-off is out of scope for this behavioral-sim environment.
