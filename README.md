@@ -23,7 +23,7 @@ See [docs/architecture.md](docs/architecture.md) for the full architecture docum
 
 | Status | Feature | Apple Equivalent | Purpose |
 | :---:  | ------- | ---------------- | ------- |
-| ✅ | **PAC** | Pointer Auth | Signs pointers with QARMA-64-5 to kill ROP/JOP. 15-cycle latency. KAT-verified against the published test vector. |
+| ✅ | **PAC** | Pointer Auth | Signs pointers with QARMA-64-5 to kill ROP/JOP. 7-cycle latency (two cipher rounds per cycle). KAT-verified against the published test vector. |
 | ✅ | **APRR** | APRR | Lets the kernel tighten its own permissions (e.g. make pages RO) without TLB flushes. |
 | ✅ | **GXF** | GXF / Guarded Mode | Call-gated context walling guarded CSRs off from the kernel; guarded exceptions self-handle (own vector `gxf_tvec` + `gret`), so even a compromised kernel can't observe or redirect guarded execution. |
 | ✅ | **PMP** | — | 4 hardware entries enforce R/W/X per region. M-mode configures, U-mode is restricted. Lock bit applies to M-mode too. |

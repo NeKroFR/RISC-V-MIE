@@ -3,7 +3,7 @@
 // Invariant under test: the mstatus a trap saves (MPP, MPIE) must not depend on
 // whether the faulting instruction happens to raise `stall`. Two identical U-mode
 // fetch-region faults are taken; the only difference is whether the aliased slot
-// decodes as PAC (which stalls ~14 cycles). Both must save MPP=U(0), MPIE=1.
+// decodes as PAC (which stalls ~6 cycles). Both must save MPP=U(0), MPIE=1.
 //
 // This asserts the FIXED behavior: on the pre-fix RTL (da4b013) the PAC case saves
 // MPP=M(3), MPIE=0 (trap entry re-fires each stalled cycle) and the last two checks
@@ -68,7 +68,7 @@ int main(void) {
 
     uint32_t c_mpp, c_mpie, p_mpp, p_mpie;
     probe(nop_target_insn, &c_mpp, &c_mpie);   // control: no stall
-    probe(pac_target_insn, &p_mpp, &p_mpie);   // PAC: 14-cycle stall
+    probe(pac_target_insn, &p_mpp, &p_mpie);   // PAC: multi-cycle stall
 
     print("  non-PAC MPP="); print_hex(c_mpp); print(" MPIE="); print_hex(c_mpie); print("\n");
     print("  PAC     MPP="); print_hex(p_mpp); print(" MPIE="); print_hex(p_mpie); print("\n");

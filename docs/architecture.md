@@ -84,7 +84,7 @@ Handles UART TX/RX and the exit mechanism. IMEM supports both read and write pat
 CPU core. PC logic, immediate decoder, controller/ALU/regfile/CSR/PMP/QARMA/muldiv
 instantiation, load extension (LB/LH/LBU/LHU alignment), store alignment (SB/SH byte
 enables), branch resolution, PMP + PAC + KTRR fault merge, result mux, and stall gating.
-The QARMA-64 (PAC, 14 cycles) and `muldiv_unit` (RV32M, 32 cycles) engines each stall the
+The QARMA-64 (PAC, 7 cycles) and `muldiv_unit` (RV32M, 32 cycles) engines each stall the
 pipeline while running. KTRR fault check is inline (two comparators, no separate module).
 
 ### `controller.sv`
@@ -121,8 +121,9 @@ APRR/SPRR (§ APRR, § SPRR), and GXF's `gxf_vec`/`gxf_ret`(hardware-only)/`gxf_
 guarded-exception `gxf_tvec`/`gxf_epc`/`gxf_cause`/`gxf_tval` + the internal `G`/`GT` flags.
 
 ### `qarma64.sv`
-Multi-cycle QARMA-64-5 tweakable block cipher engine for PAC. 15-cycle iterative
-implementation (paper Figure 3): initial whitening → 5 forward rounds → a 3-stage central
+Multi-cycle QARMA-64-5 tweakable block cipher engine for PAC. 7-cycle iterative
+implementation, two cipher steps per cycle (perf C3; was one per cycle, 15 cycles), following
+paper Figure 3: initial whitening → 5 forward rounds → a 3-stage central
 construction (forward `R(w1+T)` → pseudo-reflector → backward `Rbar(w0+T)`) → 5 backward
 rounds → final whitening. Uses involutory S-box (σ₀) and involutory MixColumns
 (`M=Q=M4,2`, Midori-64 style). Driven by `start` pulse, asserts `valid` for 1 cycle when
@@ -625,7 +626,7 @@ CSR writes, **and trap entry** (audit B1: a fault coincident with a stall must w
 stall to clear, else re-firing trap entry each frozen cycle corrupts `mstatus`/`mepc`).
 Driven by two multi-cycle units sharing the same handshake:
 `stall = (is_pac & ~qarma_valid) | (is_muldiv & ~muldiv_valid)`.
-QARMA-64 (PAC) freezes the pipeline for 14 cycles; `muldiv_unit` (RV32M) for 32 (one
+QARMA-64 (PAC) freezes the pipeline for 6 cycles (7 including the retiring cycle); `muldiv_unit` (RV32M) for 32 (one
 shift-add / restoring-division step per cycle). Each latches its operands on a `start`
 pulse and pulses `valid` for one cycle when the result is ready, at which point `stall`
 drops and the instruction retires.
@@ -656,7 +657,7 @@ Custom-0 opcode space (`0x0B`), R-type encoding. Allowed in both M-mode and U-mo
 64-bit tweakable block cipher. Plaintext = `{32'b0, pointer}`, tweak = `{32'b0, modifier}`,
 key = 128-bit from PAC CSRs. Result: lower 32 bits of ciphertext.
 
-15-cycle iterative pipeline, following the paper's Algorithm 1 (Figure 3) directly rather
+Iterative schedule of 13 steps, following the paper's Algorithm 1 (Figure 3) directly rather
 than a shortcut (an earlier version of this module used a simplified 14-cycle, 2-stage
 central construction that did not match the published algorithm or its own test vectors):
 1. Initial whitening: `IS = P ^ w0`
@@ -679,6 +680,16 @@ cells `{0,1,3,4,8,11,13}`.
 
 Properties: involutory S-box (σ₀ = σ₀⁻¹), involutory `M = Q = M4,2` (circulant of
 per-nibble rotations, not a plain XOR matrix).
+
+**Hardware schedule (perf C3).** The 13 steps run two per cycle: the start cycle does the
+whitening plus step 1 straight from the operands; the next five cycles do steps {2,3} …
+{10,11}; the seventh does {12,13} and applies the final whitening combinationally while
+`valid` is high. 7 cycles per PACIA/PACDA/AUTIA/AUTDA (was 15), constant for every input, no
+result caching. Each step is the same pure function (`qstep`) as before, chained twice, so the
+output is bit-identical: KAT v1/v2, plus a 5000-random-vector differential run against the
+one-step-per-cycle engine (0 mismatches) when the change landed. Per-cycle depth: 38 levels
+inside the engine; the AUT result → compare → fault-merge path stays under the core's
+critical path (`make synth-top`).
 
 **Verification status:** self-consistency (same inputs → same tag, different inputs/key →
 different tag, exercised by `pac_test`) and bit-exact conformance to the paper's published

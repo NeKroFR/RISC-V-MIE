@@ -1,16 +1,20 @@
 // QARMA-64-5 block cipher for PAC. See docs/2016-444.pdf (Avanzi 2016) Appendix A.1:
 // r=5, S-box sigma_0, M = Q = M4,2 = circ(0, rho, rho^2, rho). KAT: sim/verilator/kat/.
 //
-// 15-cycle pipeline (paper Figure 3, "Algorithm QARMAr Encryption"):
+// Schedule (paper Figure 3, "Algorithm QARMAr Encryption"), as 13 numbered steps:
 //
-//   Cycle  0     : whitening          IS = P ^ w0
-//   Cycles 1-5   : forward loop, i=0..4   IS = R(IS, k0+T+c_i)   (i=0 is a short round)
-//   Cycle  6     : IS = R(IS, w1+T)                              (full forward round)
-//   Cycle  7     : IS = Reflector(IS, k1) = InvShuffle(Mix(Shuffle(IS)) ^ k1)
-//   Cycle  8     : IS = Rbar(IS, w0+T)                           (full BACKWARD round)
-//   Cycles 9-13  : backward loop, i=4..0  IS = Rbar(IS, k0+T+c_i+alpha)  (i=0 short;
+//   whitening          IS = P ^ w0
+//   Steps 1-5    : forward loop, i=0..4   IS = R(IS, k0+T+c_i)   (i=0 is a short round)
+//   Step  6      : IS = R(IS, w1+T)                              (full forward round)
+//   Step  7      : IS = Reflector(IS, k1) = InvShuffle(Mix(Shuffle(IS)) ^ k1)
+//   Step  8      : IS = Rbar(IS, w0+T)                           (full BACKWARD round)
+//   Steps 9-13   : backward loop, i=4..0  IS = Rbar(IS, k0+T+c_i+alpha)  (i=0 short;
 //                                          tweak updates before this round, not after)
-//   Cycle  14    : final whitening    result = IS ^ w1
+//   final whitening    result = IS ^ w1
+//
+// Hardware: 7 cycles, two steps per cycle (perf C3; was one step per cycle, 15 cycles):
+//   start cycle = whitening + step 1; cycles 2..6 = steps {2,3} {4,5} {6,7} {8,9} {10,11};
+//   cycle 7 = steps {12,13} + final whitening, result combinational, `valid` high.
 //
 // R = AddRoundTweakey -> ShuffleCells -> MixColumns -> SubCells; Rbar is its exact
 // inverse. A short round (i=0, either loop) skips ShuffleCells/MixColumns. k1 = k0,
@@ -216,84 +220,95 @@ module qarma64 (
     localparam logic [63:0] RC4   = 64'h452821E638D01377;
     localparam logic [63:0] ALPHA = 64'hC0AC29B7C97C50DD;
 
-    logic [63:0] state_reg, tk_reg;
-    logic [63:0] k0_reg, w0_reg, w1_reg;
-    logic [3:0]  counter;
-    logic        running;
-
-    // Next-state logic
-    logic [63:0] next_state, next_tk;
-    logic [63:0] tmp, rc_sel;
-
-    always_comb begin
-        next_state = state_reg;
-        next_tk = tk_reg;
-        tmp = 64'b0;
-        rc_sel = 64'b0;
-
-        case (counter)
-            // Forward loop, i=0..4 (counter 1..5). i=0 (counter==1) is a short round:
+    // One step of the schedule (steps 1-13 as numbered in the header; any other step number is
+    // the identity). A pure function of its inputs, so the hardware can chain it: the round
+    // bodies are exactly the original one-round-per-cycle datapath. Returns {state, tweak}.
+    function automatic [127:0] qstep(input [3:0] c, input [63:0] st, input [63:0] tk,
+                                     input [63:0] k0, input [63:0] w0, input [63:0] w1);
+        logic [63:0] ns, ntk, tmp, rc_sel;
+        ns = st; ntk = tk; tmp = 64'b0; rc_sel = 64'b0;
+        case (c)
+            // Forward loop, i=0..4 (steps 1..5). i=0 (step 1) is a short round:
             // no ShuffleCells, no MixColumns -- just AddRoundTweakey then SubCells.
             4'd1, 4'd2, 4'd3, 4'd4, 4'd5: begin
-                case (counter)
+                case (c)
                     4'd1: rc_sel = RC0;
                     4'd2: rc_sel = RC1;
                     4'd3: rc_sel = RC2;
                     4'd4: rc_sel = RC3;
                     default: rc_sel = RC4;
                 endcase
-                tmp = state_reg ^ k0_reg ^ rc_sel ^ tk_reg;
-                if (counter != 4'd1) begin
+                tmp = st ^ k0 ^ rc_sel ^ tk;
+                if (c != 4'd1) begin
                     tmp = shuffle_cells(tmp);
                     tmp = mix_columns(tmp);
                 end
-                next_state = subcells(tmp);
-                next_tk = update_tweak(tk_reg);
+                ns  = subcells(tmp);
+                ntk = update_tweak(tk);
             end
 
             // Central construction (spec Figure 3, steps 7-9): no round constant, and the
             // tweak T is not updated across them -- only the r-round loops do that.
             4'd6: begin // R(IS, w1+T)
-                tmp = state_reg ^ w1_reg ^ tk_reg;
+                tmp = st ^ w1 ^ tk;
                 tmp = shuffle_cells(tmp);
                 tmp = mix_columns(tmp);
-                next_state = subcells(tmp);
+                ns  = subcells(tmp);
             end
             4'd7: begin // Reflector: Shuffle -> Q(=M) -> AddTweakey(k1=k0) -> InvShuffle
-                tmp = shuffle_cells(state_reg);
+                tmp = shuffle_cells(st);
                 tmp = mix_columns(tmp);
-                tmp = tmp ^ k0_reg;
-                next_state = inv_shuffle_cells(tmp);
+                tmp = tmp ^ k0;
+                ns  = inv_shuffle_cells(tmp);
             end
             4'd8: begin // Rbar(IS, w0+T) -- backward round, not forward (see header note)
-                tmp = subcells(state_reg);
+                tmp = subcells(st);
                 tmp = mix_columns(tmp);
                 tmp = inv_shuffle_cells(tmp);
-                next_state = tmp ^ w0_reg ^ tk_reg;
+                ns  = tmp ^ w0 ^ tk;
             end
 
-            // Backward loop, i=4..0 (counter 9..13). Tweak updates before AddRoundTweakey
-            // (spec section 2.5). i=0 (counter==13) is the short round.
+            // Backward loop, i=4..0 (steps 9..13). Tweak updates before AddRoundTweakey
+            // (spec section 2.5). i=0 (step 13) is the short round.
             4'd9, 4'd10, 4'd11, 4'd12, 4'd13: begin
-                case (counter)
+                case (c)
                     4'd9:  rc_sel = RC4;
                     4'd10: rc_sel = RC3;
                     4'd11: rc_sel = RC2;
                     4'd12: rc_sel = RC1;
                     default: rc_sel = RC0;
                 endcase
-                next_tk = inv_update_tweak(tk_reg);
-                tmp = subcells(state_reg);
-                if (counter != 4'd13) begin
+                ntk = inv_update_tweak(tk);
+                tmp = subcells(st);
+                if (c != 4'd13) begin
                     tmp = mix_columns(tmp);
                     tmp = inv_shuffle_cells(tmp);
                 end
-                next_state = tmp ^ k0_reg ^ rc_sel ^ ALPHA ^ next_tk;
+                ns = tmp ^ k0 ^ rc_sel ^ ALPHA ^ ntk;
             end
 
             default: ;
         endcase
-    end
+        qstep = {ns, ntk};
+    endfunction
+
+    logic [63:0] state_reg, tk_reg;
+    logic [63:0] k0_reg, w0_reg, w1_reg;
+    logic [3:0]  counter;      // the next step number to execute (2, 4, ..., 12)
+    logic        running;
+
+    // Two steps per cycle (perf C3). The start cycle does the whitening AND step 1 straight
+    // from the operands; each running cycle then does steps c and c+1; on the cycle that does
+    // steps 12-13 the final whitening is applied combinationally and `valid` pulses. 7 cycles
+    // (1 start + 5 + 1 valid) instead of 15, constant for every input (no data-dependent
+    // timing). Per-cycle depth is two rounds, well under the core's single-cycle critical path
+    // (`make synth-top`). Bit-identical to the one-round-per-cycle schedule: same step
+    // functions in the same order; the KAT (sim/verilator/kat/) checks it.
+    logic [127:0] step_start, step_a, step_b;
+    assign step_start = qstep(4'd1, plaintext ^ key[127:64], tweak,     // whitening + step 1
+                              key[63:0], key[127:64], 64'b0);           // (step 1 never reads w1)
+    assign step_a     = qstep(counter,         state_reg,       tk_reg,       k0_reg, w0_reg, w1_reg);
+    assign step_b     = qstep(counter + 4'd1,  step_a[127:64],  step_a[63:0], k0_reg, w0_reg, w1_reg);
 
     always_ff @(posedge clk) begin
         if (reset) begin
@@ -305,29 +320,29 @@ module qarma64 (
             counter   <= 4'd0;
             running   <= 1'b0;
         end else if (start && !running) begin
-            // Latch inputs and do the initial whitening in the same cycle
-            state_reg <= plaintext ^ key[127:64]; // P ^ w0
-            tk_reg    <= tweak;
+            // Latch the keys and do whitening + step 1 in the same cycle.
+            state_reg <= step_start[127:64];
+            tk_reg    <= step_start[63:0];
             k0_reg    <= key[63:0];
             w0_reg    <= key[127:64];
             w1_reg    <= omega(key[127:64]);
-            counter   <= 4'd1;
+            counter   <= 4'd2;
             running   <= 1'b1;
         end else if (running) begin
-            if (counter == 4'd14) begin
+            if (counter == 4'd12) begin
                 running <= 1'b0;
                 counter <= 4'd0;
             end else begin
-                state_reg <= next_state;
-                tk_reg    <= next_tk;
-                counter   <= counter + 4'd1;
+                state_reg <= step_b[127:64];
+                tk_reg    <= step_b[63:0];
+                counter   <= counter + 4'd2;
             end
         end
     end
 
-    // Final whitening is purely combinational on the last cycle
-    assign valid  = running & (counter == 4'd14);
+    // Final whitening is combinational on the cycle that runs steps 12-13.
+    assign valid  = running & (counter == 4'd12);
     assign busy   = running;
-    assign result = (running & (counter == 4'd14)) ? (state_reg ^ w1_reg) : 64'b0;
+    assign result = valid ? (step_b[127:64] ^ w1_reg) : 64'b0;
 
 endmodule
