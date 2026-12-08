@@ -2,11 +2,11 @@
 # subdirectory per test (build/<name>/). Run all of them with ./run.sh (see
 # devdocs/phases/phase-V-verification.md V.3 and NOTICE.md for what this is).
 
-TESTS := add addi beq lw sw lui jal simple mul div
+include tests.mk
 
 CC      := riscv64-unknown-elf-gcc
 OBJCOPY := riscv64-unknown-elf-objcopy
-CFLAGS  := -march=rv32im_zicsr -mabi=ilp32 -mno-relax -nostdlib -nostartfiles \
+CFLAGS  := -march=rv32im_zicsr_zifencei -mabi=ilp32 -mno-relax -nostdlib -nostartfiles \
            -Ivendor/isa -Ienv
 LDFLAGS := -T env/link.ld -Wl,--no-relax -Wl,-m,elf32lriscv
 

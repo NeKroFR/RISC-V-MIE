@@ -19,8 +19,8 @@ path 1060 -> 121 (one datapath adder). `make synth` is the repeatable check.
 
 Remaining (environment-limited, not code gaps):
 
-- Vendor the full upstream `rv32ui`/`rv32um` `riscv-tests` suite (~38 more `.S` files) for true
-  external conformance — needs network access to fetch them.
+- Vendored the full upstream `rv32ui`/`rv32um` `riscv-tests` suite (51 tests; 49 gated as
+  `riscv_tests` in `make test`, 2 excluded by design — see `programs/riscv-tests/vendor/NOTICE.md`).
 - Formal STA (real ns / Fmax) on a target PDK or FPGA — needs synthesis+timing tooling and a
   cell library. The relative logic-depth pass (`make synth`) is done and the critical path is
   fixed; nanosecond sign-off is out of scope for this behavioral-sim environment.

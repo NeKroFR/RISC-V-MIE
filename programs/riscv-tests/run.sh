@@ -1,8 +1,8 @@
 #!/bin/sh
 # Builds every vendored riscv-tests case and runs each through the same Verilator model
 # `make test` uses, checking Top.sv's [EXIT] return value == 0 (this env's RVTEST_PASS
-# writes 0, matching this repo's pass convention -- see env/riscv_test.h). Standalone,
-# like the QARMA KAT (sim/verilator/kat/) -- not part of the root `make test` gate.
+# writes 0, matching this repo's pass convention -- see env/riscv_test.h). Runs as a
+# must-pass step in the root `make test` gate (see scripts/run_tests.sh).
 set -u
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -10,9 +10,16 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 SIM="$ROOT/sim/verilator"
 TIMEOUT="${TEST_TIMEOUT:-10}"
 
-TESTS="add addi beq lw sw lui jal simple mul div"
+ALL_TESTS="$(sed -n 's/^TESTS := //p' "$HERE/tests.mk")"
+EXCLUDED="$(sed -n 's/^EXCLUDED := //p' "$HERE/tests.mk")"
+TESTS=""
+for t in $ALL_TESTS; do
+    skip=0
+    for e in $EXCLUDED; do [ "$t" = "$e" ] && skip=1; done
+    [ "$skip" -eq 0 ] && TESTS="$TESTS $t"
+done
 
-echo "== building riscv-tests subset =="
+echo "== building riscv-tests suite =="
 ( cd "$HERE" && make all >/dev/null ) || { echo "BUILD FAILED"; cd "$HERE" && make all; exit 2; }
 
 echo "== building verilator model =="
@@ -35,4 +42,5 @@ done
 
 echo "== $pass passed, $fail failed (of $(echo $TESTS | wc -w) riscv-tests) =="
 [ -n "$failed_list" ] && echo "   failing:$failed_list"
+[ -n "$EXCLUDED" ] && echo "   excluded:$EXCLUDED"
 [ "$fail" -eq 0 ]

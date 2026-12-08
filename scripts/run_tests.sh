@@ -36,6 +36,22 @@ if [ -z "$ONLY" ] || [ "$ONLY" = "qarma64_kat" ]; then
     fi
 fi
 
+if [ -z "$ONLY" ] || [ "$ONLY" = "riscv_tests" ]; then
+    echo "== riscv-tests =="
+    rvt_out="$(sh "$ROOT/programs/riscv-tests/run.sh" 2>&1)"
+    rvt_rc=$?
+    if [ "$rvt_rc" -eq 0 ]; then
+        printf "  %-20s PASS\n" "riscv_tests"; pass=$((pass+1))
+    else
+        printf "  %-20s FAIL\n" "riscv_tests"; fail=$((fail+1)); failed_list="$failed_list riscv_tests"
+    fi
+    # Show run.sh's own count so the individual-test tally is visible.
+    printf '%s\n' "$rvt_out" | sed -n 's/^\(== [0-9][0-9]* passed,.*\)$/  \1/p'
+    if [ "$rvt_rc" -ne 0 ]; then
+        printf '%s\n' "$rvt_out" | grep '^   failing:' | sed 's/^/  /'
+    fi
+fi
+
 for dir in "$ROOT"/programs/*/; do
     name="$(basename "$dir")"
     [ -f "$dir/main.c" ] || continue

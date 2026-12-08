@@ -36,7 +36,13 @@ reset_vector:                                \
         la   t0, trap_vector;                \
         csrw mtvec, t0;                      \
         init;                                \
-        .section .text;
+        /* jump, don't fall through: a test   \
+           body with .align > 4 makes the      \
+           linker pad between .text.init and   \
+           .text, and the pad decodes illegal */ \
+        j rvtest_body;                       \
+        .section .text;                      \
+rvtest_body:
 
 #define RVTEST_CODE_END \
         unimp
