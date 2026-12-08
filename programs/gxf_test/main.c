@@ -72,6 +72,7 @@ static void do_gexit(void) {
 static volatile uint32_t guarded_ran;
 static volatile uint32_t guarded_key_readback;
 static volatile uint32_t guarded_resumed;
+static volatile uint32_t decoy_ran;
 static volatile uint32_t g_cause;    // gxf_cause captured by the guarded trap handler
 static volatile uint32_t g_handled;  // guarded trap handler ran
 
@@ -115,6 +116,13 @@ void __attribute__((noinline)) guarded_fault_stub(void) {
     guarded_ran = 1;
     __asm__ volatile(".word 0xFFFFFFFF\n"); // illegal: guarded exception, handler skips it
     guarded_resumed = 1;
+    do_gexit();
+}
+
+// A decoy the kernel tries to install as the guarded entry after PROTECT; it must never run,
+// because gxf_vec is frozen once PROTECT is set.
+void __attribute__((noinline)) decoy_stub(void) {
+    decoy_ran = 1;
     do_gexit();
 }
 
@@ -200,6 +208,37 @@ int main() {
     do_genter();
     check("no trap", TRAP_MCAUSE, 0);
     check("guarded write+readback", guarded_key_readback, 0xABCD1234);
+
+    // [7] A1: PROTECT seals code. This program never locks KTRR, so the only thing stopping
+    // a compromised kernel from rewriting the guarded stub (which genter jumps to) is the
+    // PROTECT code-seal: any store to IMEM must now fault (cause 24) and leave the stub intact.
+    print("[7] PROTECT seals code: M-mode overwrite of the guarded stub -> cause 24... ");
+    volatile uint32_t *stub_word = (volatile uint32_t *)&guarded_stub;
+    uint32_t stub_before = *stub_word;                 // load from IMEM (reads are unaffected)
+    TRAP_MCAUSE = 0;
+    *stub_word = 0x00000013;                            // attacker: neuter the stub -> must fault
+    check("mcause=24 (code sealed)", TRAP_MCAUSE, 24);
+    check("stub instruction unchanged", *stub_word, stub_before);
+    guarded_key_readback = 0;
+    TRAP_MCAUSE = 0;
+    do_genter();
+    check("stub still runs unmodified", guarded_key_readback, 0xABCD1234);
+
+    // [8] gxf_vec is frozen after PROTECT: a decoy the kernel installs must never run.
+    print("[8] gxf_vec frozen after PROTECT (decoy entry ignored)... ");
+    write_gxf_vec((uint32_t)&decoy_stub);              // ignored: vector frozen
+    decoy_ran = 0;
+    guarded_key_readback = 0;
+    TRAP_MCAUSE = 0;
+    do_genter();
+    check("decoy did NOT run", decoy_ran, 0);
+    check("original stub ran", guarded_key_readback, 0xABCD1234);
+
+    // [9] gret outside a guarded-trap context (GT=0) is illegal.
+    print("[9] gret with GT=0 -> cause 2... ");
+    TRAP_MCAUSE = 0;
+    __asm__ volatile(".insn r 0x5B, 0, 2, x0, x0, x0\n" ::: "memory");
+    check("mcause=2", TRAP_MCAUSE, 2);
 
     print("\n");
     print_hex(pass_count);

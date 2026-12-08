@@ -1,11 +1,11 @@
-aprr_selfharden 2534
-aprr_test 3085
+aprr_selfharden 3384
+aprr_test 3872
 combined_fault 1668
 emte_test 3346
 emte_uaf 2862
 gxf_ppl 3168
 gxf_resume_test 1310
-gxf_test 4986
+gxf_test 6884
 ktrr_test 4213
 misalign_test 1839
 mte_tag0_evade 1708
@@ -13,9 +13,9 @@ mte_test 3689
 mte_uaf 3442
 mul_test 8494
 pac_test 3013
-pmp_test 3041
+pmp_test 3612
 priv_test 1991
-sprr_flip 2631
-sprr_test 3355
+sprr_flip 3413
+sprr_test 4135
 stall_trap_test 1995
 stg_perm_test 1546

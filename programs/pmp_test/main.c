@@ -69,6 +69,8 @@ static inline uint32_t read_pmpaddr0(void) {
     return val;
 }
 
+static uint32_t unlocked_word;
+
 static void pmp_clear(void) {
     write_pmpcfg0(0);
     write_pmpaddr0(0);
@@ -206,6 +208,19 @@ int main() {
     print("[8] PMP CSR read-back... ");
     write_pmpaddr0(0xDEADBEEF);
     check("pmpaddr0", read_pmpaddr0(), 0xDEADBEEF);
+
+    // Test 9: the control test the overlays rely on -- an UNLOCKED entry never binds M-mode.
+    // Same R-only NA4 config as test 5, but on entry3 with L=0. M-mode ignores R/W/X on
+    // unlocked entries, so the M-mode store must SUCCEED. (entry1 stays locked from test 5 but
+    // covers a different address; entry0/entry2 are cleared so only entry3 matches.)
+    print("[9] Unlocked entry does NOT bind M-mode... ");
+    unlocked_word = 0;
+    write_pmpaddr3(((uint32_t)&unlocked_word) >> 2);
+    write_pmpcfg0(0x11009100);    // entry3=NA4|R (L=0), entry2=OFF, entry1=locked(stays), entry0=OFF
+    TRAP_MCAUSE = 0;
+    *(volatile uint32_t *)&unlocked_word = 0xA5A5A5A5;   // M-mode store on an unlocked R-only entry
+    check("no fault (M ignores RWX unlocked)", TRAP_MCAUSE, 0);
+    check("store landed", unlocked_word, 0xA5A5A5A5);
 
     // Summary
     print("\n");

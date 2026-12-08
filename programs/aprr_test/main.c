@@ -43,6 +43,7 @@ void check(const char *name, uint32_t got, uint32_t expected) {
 static inline void write_pmpcfg0(uint32_t v)  { __asm__ volatile("csrw 0x3A0, %0" :: "r"(v)); }
 static inline void write_pmpaddr0(uint32_t v) { __asm__ volatile("csrw 0x3B0, %0" :: "r"(v)); }
 static inline void write_pmpaddr1(uint32_t v) { __asm__ volatile("csrw 0x3B1, %0" :: "r"(v)); }
+static inline void write_pmpaddr2(uint32_t v) { __asm__ volatile("csrw 0x3B2, %0" :: "r"(v)); }
 static inline void write_aprr(uint32_t v)     { __asm__ volatile("csrw 0x7CF, %0" :: "r"(v)); }
 static inline uint32_t read_aprr(void) {
     uint32_t v;
@@ -58,6 +59,7 @@ static inline uint32_t read_aprr(void) {
 #define APRR_LOCK 0x80000000u
 
 static uint32_t target_word;
+static uint32_t ro_word;
 
 void __attribute__((noinline)) umode_nop_exit(void) {
     __asm__ volatile("li a0, 1; ecall");
@@ -123,6 +125,20 @@ int main() {
     TRAP_MCAUSE = 0;
     drop_to_umode(umode_nop_exit);
     check("mcause=1", TRAP_MCAUSE, 1);
+
+    // [6] The security invariant, not just the mechanism: an aprr mask can only DROP
+    // permissions, never grant them past the pmpcfg ceiling. entry2 is a *locked R-only*
+    // region; its aprr mask is all-pass (M_ALL, from the locked value above). If the AND-mask
+    // could ever widen, this M-mode store would land -- it must fault as raw PMP (cause 7, not
+    // the overlay cause 26), proving the overlay didn't amplify authority.
+    print("[6] aprr all-pass cannot amplify a locked R-only entry past pmpcfg... ");
+    *(volatile uint32_t *)&ro_word = 0x600DF00D;       // seed before the entry becomes R-only
+    write_pmpaddr2(((uint32_t)&ro_word) >> 2);
+    write_pmpcfg0(0x0091930D);                         // entry2 = L|NA4|R (locked entry1 byte unchanged)
+    TRAP_MCAUSE = 0;
+    *(volatile uint32_t *)&ro_word = 0xDEADBEEF;        // must fault: aprr can't add W
+    check("mcause=7 (raw PMP, not amplified to 26)", TRAP_MCAUSE, 7);
+    check("ro_word unchanged", ro_word, 0x600DF00D);
 
     print("\n");
     print_hex(pass_count);

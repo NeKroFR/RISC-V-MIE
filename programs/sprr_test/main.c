@@ -43,6 +43,7 @@ static inline void write_pmpcfg0(uint32_t v)  { __asm__ volatile("csrw 0x3A0, %0
 static inline void write_pmpaddr0(uint32_t v) { __asm__ volatile("csrw 0x3B0, %0" :: "r"(v)); }
 static inline void write_pmpaddr1(uint32_t v) { __asm__ volatile("csrw 0x3B1, %0" :: "r"(v)); }
 static inline void write_pmpaddr2(uint32_t v) { __asm__ volatile("csrw 0x3B2, %0" :: "r"(v)); }
+static inline void write_pmpaddr3(uint32_t v) { __asm__ volatile("csrw 0x3B3, %0" :: "r"(v)); }
 static inline void write_sprr(uint32_t v)     { __asm__ volatile("csrw 0x7D0, %0" :: "r"(v)); }
 static inline uint32_t read_sprr(void) {
     uint32_t v;
@@ -57,8 +58,11 @@ static inline uint32_t read_sprr(void) {
 #define SPRR_REMAP_RW_TO_R 0x00FAC288u // same as identity except lut[3]=1 instead of 3
 #define SPRR_EN   0x80000000u
 #define SPRR_LOCK 0x40000000u
+// Build an 8-entry LUT from per-code {X,W,R} values (same bit order as pmpcfg): lut[c] at [3c+2:3c].
+#define SLUT(c0,c1,c2,c3,c4,c5,c6,c7) \
+    ((c0)|((c1)<<3)|((c2)<<6)|((c3)<<9)|((c4)<<12)|((c5)<<15)|((c6)<<18)|((c7)<<21))
 
-static uint32_t target1, target2;
+static uint32_t target1, target2, ro_word;
 
 int main() {
     print("=== SPRR Test ===\n");
@@ -94,6 +98,21 @@ int main() {
     *(volatile uint32_t *)&target2 = 0x44444444;
     check("mcause=26 on target2 too", TRAP_MCAUSE, 26);
     check("target2 write did not land", target2, 0x22222222);
+
+    // [3b] The security invariant, not just the mass-flip: SPRR's remap is AND-ed with the
+    // raw code (remapped = lut[c] & c), so it can only ever DROP bits, never grant them past
+    // the pmpcfg ceiling. entry3 is a *locked R-only* region (raw code 001). We set lut[1]=111
+    // (RWX) to try to widen it to RW; because lut[1] & 001 == 001 it stays R-only, so the
+    // M-mode store must still fault as raw PMP (cause 7), proving no amplification.
+    print("[3b] SPRR cannot amplify a locked R-only entry past pmpcfg (& raw)... ");
+    *(volatile uint32_t *)&ro_word = 0x0FF1CE00;
+    write_pmpaddr3(((uint32_t)&ro_word) >> 2);
+    write_pmpcfg0(0x9193930D);                          // entry3 = L|NA4|R (others unchanged)
+    write_sprr(SPRR_EN | SLUT(0,7,2,3,4,5,6,7));        // lut[1]=RWX: attempt to widen R-only
+    TRAP_MCAUSE = 0;
+    *(volatile uint32_t *)&ro_word = 0xDEADBEEF;         // must fault: & raw blocks the widen
+    check("mcause=7 (& raw blocks amplification)", TRAP_MCAUSE, 7);
+    check("ro_word unchanged", ro_word, 0x0FF1CE00);
 
     print("[4] lock, then subsequent LUT writes are ignored... ");
     write_sprr(SPRR_LOCK | SPRR_EN | SPRR_REMAP_RW_TO_R);

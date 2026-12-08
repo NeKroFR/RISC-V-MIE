@@ -47,7 +47,9 @@ static inline void write_pmpaddr2(uint32_t v) { __asm__ volatile("csrw 0x3B2, %0
 static inline void write_sprr(uint32_t v)     { __asm__ volatile("csrw 0x7D0, %0" :: "r"(v)); }
 
 #define SPRR_REMAP_RW_TO_R 0x00FAC288u // identity LUT except lut[3](RW)=1(R-only)
-#define SPRR_EN 0x80000000u
+#define SPRR_IDENTITY      0x00FAC688u // lut[c]=c
+#define SPRR_EN   0x80000000u
+#define SPRR_LOCK 0x40000000u
 
 static uint32_t region_a, region_b;
 
@@ -79,6 +81,17 @@ int main() {
     *(volatile uint32_t *)&region_b = 0xDEAD0000;
     check("region B now read-only too (cause 26)", TRAP_MCAUSE, 26);
     check("region B unchanged", region_b, 0xBBBB0000);
+
+    // Containment, not just mechanism: the owner seals the read-only remap (SPRR LOCK is
+    // write-once), then a compromised kernel tries to revert it back to RW. The LUT is frozen,
+    // so the revert is ignored and both regions stay read-only.
+    print("attacker: seal the flip, then try to revert code R -> RW...\n");
+    write_sprr(SPRR_LOCK | SPRR_EN | SPRR_REMAP_RW_TO_R); // owner freezes the remap
+    write_sprr(SPRR_EN | SPRR_IDENTITY);                  // attacker: restore RW -- ignored (locked)
+    TRAP_MCAUSE = 0;
+    *(volatile uint32_t *)&region_a = 0xF00D0000;
+    check("attacker cannot revert the seal (cause 26)", TRAP_MCAUSE, 26);
+    check("region A still unchanged", region_a, 0xAAAA0000);
 
     print("\n");
     print_hex(pass_count);

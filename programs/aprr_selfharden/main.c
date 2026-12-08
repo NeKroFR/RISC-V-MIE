@@ -82,6 +82,16 @@ int main() {
     check("mtval = kernel_config addr", TRAP_MTVAL, (uint32_t)&kernel_config);
     check("kernel_config unchanged", kernel_config, 0x1000);
 
+    // Containment, not just mechanism: a compromised kernel tries to re-open W by rewriting
+    // aprr. The mask was locked (APRR_LOCK above) and is AND-only, so the widen is a no-op and
+    // the region stays protected.
+    print("attacker: try to re-open W by rewriting the (locked) aprr mask...\n");
+    write_aprr(APRR(M_ALL, M_ALL, M_ALL, M_ALL)); // widen attempt: ignored (locked + AND-only)
+    TRAP_MCAUSE = 0;
+    *(volatile uint32_t *)&kernel_config = 0x0BADF00D;
+    check("attacker cannot re-open the region (cause 26)", TRAP_MCAUSE, 26);
+    check("kernel_config still unchanged", kernel_config, 0x1000);
+
     print("\n");
     print_hex(pass_count);
     print(" passed, ");

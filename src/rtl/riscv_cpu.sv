@@ -228,8 +228,17 @@ module riscv_cpu
         .perm_overlay(perm_overlay)
     );
 
-    // KTRR fault: stores to locked region (priority resolved in fault merge)
-    assign ktrr_fault = ktrr_locked & is_store & range_hit(data_addr_eff, ktrr_base, ktrr_limit);
+    // KTRR fault: stores to a locked KTRR range (cause 24; priority resolved in fault merge).
+    // A1: once GXF PROTECT commits the guarded TCB, all of IMEM (code) is sealed too. This
+    // closes the composition gap where GXF's guarantee silently depended on the integrator
+    // remembering to KTRR-lock the guarded stub: any M-mode code may genter (jumping to the
+    // frozen gxf_vec), so if the stub's instructions stayed writable a compromised kernel
+    // could overwrite them and run arbitrary code at G=1. Post-PROTECT no store may modify
+    // code, so the stub genter lands on -- and every other instruction -- is immutable.
+    logic imem_store_sealed;
+    assign imem_store_sealed = gxf_protect & is_store & (data_addr_eff[31:16] == 16'h0000);
+    assign ktrr_fault = (ktrr_locked & is_store & range_hit(data_addr_eff, ktrr_base, ktrr_limit))
+                      | imem_store_sealed;
 
     // Address-alignment and fetch-region checks (audit F8/F9/F12).
     logic        load_misaligned, store_misaligned, instr_addr_misaligned, fetch_region_fault;
@@ -565,4 +574,8 @@ module riscv_cpu
     // A2: a STG whose granule is not write-permitted must trap (so the recolor is suppressed).
     assert property (@(posedge clk) disable iff (reset)
         (stg_wr & pmp_store_fault) |-> trap_taken);
+    // A1: once PROTECT commits the guarded TCB, no store may modify code memory (IMEM), so
+    // the guarded stub genter lands on cannot be rewritten by the (untrusted) kernel.
+    assert property (@(posedge clk) disable iff (reset)
+        (gxf_protect & is_store & (data_addr_eff[31:16] == 16'h0000)) |-> ktrr_fault);
 endmodule

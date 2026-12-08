@@ -258,7 +258,7 @@ no functional role.
 | 8 | Environment call from U-mode |
 | 11 | Environment call from M-mode |
 | 18 | PAC authentication failure (AUTIA/AUTDA mismatch) |
-| 24 | KTRR store fault (write to locked region) |
+| 24 | KTRR store fault: write to a locked KTRR range, or any store to IMEM once GXF PROTECT seals code (A1) |
 | 25 | EMTE synchronous tag fault (mismatch / poison / strict) — not raised by MTE's async mode |
 | 26 | Permission-overlay fault — load/store denied by SPRR's remap and/or APRR's mask, not raw PMP |
 | 27 | GXF nested-guarded (double) fault — a trap taken while already in a guarded handler (`GT=1`); terminal, drops to the kernel with `G=0` |
@@ -547,11 +547,32 @@ illegal fires while `G=1` it becomes a guarded exception (routed to `gxf_tvec` w
 `gxf_cause=2`), not a kernel trap. The nested-guarded (double) fault uses cause **27**
 (§ Trap Causes). `mtval=0` for the illegal cases.
 
+### Code sealing under PROTECT (closes A1's composition gap)
+
+GXF's guarantee — "even a compromised kernel can't reach guarded state" — rests on the
+guarded stub being **immutable**: `genter` is executable by *any* M-mode code (it is gated
+only on M-mode and `~G`, with no PROTECT precondition — a compromised kernel may call the
+gate), and `gxf_vec` freezes only the entry *address*, not the *instructions* there. If the
+stub's code stayed writable, a compromised kernel could overwrite it, `genter`, and run
+arbitrary code at `G=1` with the full guarded-CSR set open.
+
+So **setting `gxf_ctrl.PROTECT` seals all code**: once PROTECT is set, any store to IMEM
+(`addr[31:16]==0x0000`) faults with cause 24 (§ Trap Causes), for M-mode and guarded code
+alike. This is enforced in hardware (`riscv_cpu.sv` `imem_store_sealed`), so the guarded
+stub — and every other instruction — is immutable the moment guarded protection is committed.
+The integrator no longer has to remember to KTRR-lock the stub separately; PROTECT is
+self-sufficient. (KTRR remains available to lock a code range write-once *before* PROTECT,
+e.g. during boot; the two compose — KTRR is a per-range write-once lock, PROTECT is the
+whole-IMEM seal that turns on with guarded mode.) Verified by `gxf_test` (a plain-M-mode
+attempt to overwrite the guarded stub after PROTECT faults 24, and the stub then still runs
+unchanged) and by the `imem_store_sealed |-> ktrr_fault` SVA.
+
 ### Interaction
 
 Composes with every prior phase: PROTECT is the outer wall around PMP+SPRR+APRR's
-permission stack and PAC's keys. Because protection is opt-in and off at reset, every
-baseline and prior-phase test stays green without modification.
+permission stack and PAC's keys — and, per § Code sealing, over IMEM itself. Because
+protection is opt-in and off at reset, every baseline and prior-phase test stays green
+without modification.
 
 **Audit A1 closed (Phase 6).** The original design routed guarded traps through the normal
 kernel and restored `G` from `mstatus.MPG` on `MRET`, so a compromised kernel entered on a
@@ -691,8 +712,11 @@ If `ktrr_base >= ktrr_limit`, the range is empty and no stores are blocked.
 | Fault | mcause | mtval |
 |-------|--------|-------|
 | KTRR store | 24 | Faulting store address |
+| Store to IMEM while GXF PROTECT seals code (A1) | 24 | Faulting store address |
 
 KTRR sits after PAC and before PMP data faults in the priority chain. Only fires on stores.
+The same tier also carries the GXF code seal: once `gxf_ctrl.PROTECT` is set, **any** store to
+IMEM (`addr[31:16]==0x0000`) faults with cause 24, independent of the KTRR range — see § GXF.
 
 ## Memory Tagging (MTE)
 
