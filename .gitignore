@@ -6,3 +6,4 @@ programs/riscv-tests/build/
 *.elf
 *.o
 .synth_work/
+.synth_top/

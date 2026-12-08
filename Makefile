@@ -9,6 +9,9 @@ help:
 	@echo "  bench         Cycle-count regression check vs scripts/bench_baseline.txt"
 	@echo "  bench-regen   Rewrite the bench baseline from the current cycle counts"
 	@echo "  synth         Per-module logic depth via yosys 'ltp' (needs 'pip install yowasp-yosys')"
+	@echo "  synth-top     Whole-core depth per endpoint + per-feature variants (~1-3 min)"
+	@echo "  opbench       Per-op-class latency in cycles (PAC, MUL/DIV, traps, GXF, MTE)"
+	@echo "  profile       Cycle breakdown per program (stalls, traps, loads/stores)"
 	@echo "  clean         Remove build artifacts (hex, sim model, .synth_work)"
 	@echo "  help          Show this list"
 	@echo ""
@@ -43,10 +46,21 @@ bench-regen:
 synth:
 	@bash scripts/synth.sh
 
+# Whole-core depth (riscv_cpu flattened), per endpoint, with feature tie-off variants.
+# Default: the ks-fast metric only; ADDERS=ks-fast,ks,ripple for all three mappings.
+synth-top:
+	@python3 scripts/synth_top.py --adders $(or $(ADDERS),ks-fast)
+
+opbench:
+	@bash scripts/opbench.sh
+
+profile:
+	@bash scripts/profile.sh $(T)
+
 clean:
 	cd $(PROGRAM) && make clean
 	rm -f imem.hex dmem.hex
-	rm -rf .synth_work
+	rm -rf .synth_work .synth_top
 	cd sim/verilator && make clean
 
-.PHONY: all help build-program sim test bench bench-regen synth clean
+.PHONY: all help build-program sim test bench bench-regen synth synth-top opbench profile clean
