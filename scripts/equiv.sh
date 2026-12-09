@@ -36,6 +36,13 @@ REF="${1:-HEAD}"
 YOSYS="$(command -v yowasp-yosys || command -v yosys || true)"
 [ -n "$YOSYS" ] || { echo "yosys not found (pip install yowasp-yosys)"; exit 2; }
 W="${EQUIV_WORK:-.synth_eq}"   # under the repo: the yowasp sandbox only sees the cwd
+# It is rm -rf'd below: accept only a relative path under one of the repo's gitignored .synth*
+# scratch dirs (like the default), never ".", "..", .git, an absolute path or anything that
+# climbs out.
+case "$W" in
+    /*|*..*|.|./*|"") echo "EQUIV_WORK must be a relative dot-dir under the repo, got '$W'"; exit 2 ;;
+esac
+case "${W%%/*}" in .synth*) ;; *) echo "EQUIV_WORK must be under a .synth* scratch dir (e.g. .synth_eq), got '$W'"; exit 2 ;; esac
 FAILLOG="${EQUIV_FAIL_LOG:-.equiv-fail.log}"
 rm -rf "$W"; mkdir -p "$W/gold_src"
 [ -n "${KEEP:-}" ] || trap 'rm -rf "$W"' EXIT   # KEEP=1 keeps the work dir
