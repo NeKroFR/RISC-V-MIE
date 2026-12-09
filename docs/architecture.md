@@ -60,7 +60,7 @@ adders, structure-preserving `abc -fast`; relative, not ns). See `devdocs/perf/`
 
 | | levels |
 |---|---:|
-| Whole core, all features | **42** (82 at baseline; 69 after perf C1, 62 after C2, 49 after C5, 48 after C7, 47 after C11/C13, 42 after C12) |
+| Whole core, all features | **40** (82 at baseline; 69 after perf C1, 62 after C2, 49 after C5, 48 after C7, 47 after C11/C13, 42 after C12, 40 after C14) |
 | Whole core, security tied off | 37 (54 at baseline; 52 after C1/C2, 45 after C6, 38 after C7, 37 after C8) |
 | Data address ready (`mem_addr`) | 19 (33 before C5) |
 
@@ -87,6 +87,14 @@ STG, `trap_val`'s data tier, the memory port) is gated by the op. With the addre
 earlier, the PAC AUT result (last QARMA step pair → compare → fault merge) became the longest
 path; perf C7 computes the output from a copy of steps 12-13 with constant step numbers
 (no step-select mux; +8% QARMA cells), so the longest path is address → PMP → merge again.
+
+`csr_unit` gives every CSR register an explicit write enable and next value (perf C14): the
+early part (decode, CSR state, lock bits) is computed first, and `exc_valid` comes in as the
+final AND or 2:1 select. That replaces one long if/else chain, from which yosys extracted
+enables with the fault OR ~6 levels deep. The priority is the old chain's (exception, mret,
+genter, gexit, gret, async MTE latch, software write; all under `~stall`), proven equivalent
+by `make equiv`. The path now ends on many endpoints at once (CSR enables, regfile write, PC,
+memory port), all within a gate or two of `exc_valid`.
 
 ## Modules
 

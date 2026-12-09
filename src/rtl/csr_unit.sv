@@ -123,11 +123,7 @@ module csr_unit
     assign ktrr_locked_out = ktrr_locked;
     assign mte_ctrl_out   = mte_ctrl;
     assign mte_seed_out   = mte_seed;
-    // A CSR write commits only if the instruction doesn't trap (perf C1: the late trap_taken is
-    // applied here, not upstream, so only this out-of-chain consumer waits for it).
-    logic csr_write;
-    assign csr_write      = csr_req & ~trap_taken;
-    assign mte_seed_we    = csr_write & (csr_addr == CSR_MTE_SEED);
+    // mte_seed_we pulses with the mte_seed write (see en_mte_seed below for the exc_valid-last form).
 
     localparam [31:0] MTVEC_RESET = 32'h00000100;
 
@@ -184,6 +180,160 @@ module csr_unit
         endcase
     end
 
+    // ---------------------------------------------------------------------------------------
+    // CSR-file state update (perf C14). Each register has an explicit write enable and next
+    // value, built from early signals (decode, CSR state, the CSR operand). The late exc_valid
+    // comes in as the final AND/select, so the fault merge reaches each flop's enable within a
+    // gate or two. Before C14, yosys extracted these enables from one long if/else chain and
+    // the fault OR ended up ~6 levels deep. The priority is exactly that chain's, all of it
+    // gated on ~stall:
+    //   1. exception: guarded (G & ~GT) / nested guarded (G & GT) / normal (G = 0)
+    //   2. mret   3. genter   4. gexit (G)   5. gret (GT)
+    //   6. async MTE fault latch   7. software CSR write (csr_req)
+    // B1: no architectural trap/CSR state may move while the pipeline is stalled (PAC/AUT);
+    // the frozen instruction has not retired, so a fault coincident with a PAC stall waits
+    // for the stall to clear.
+    // A software write (step 7) never commits alongside a trap or a redirect, yet the late
+    // trap_taken stays out of every CSR register's write path (perf C1): ~ret_taken is
+    // early, and exc_valid is applied last.
+    // ---------------------------------------------------------------------------------------
+    logic g_trap, g_double;
+    assign g_trap   = G & ~GT;   // guarded exception: self-handle at gxf_tvec
+    assign g_double = G & GT;    // nested guarded fault: terminal, to the kernel
+
+    // Steps 2..7 of the chain above, one-hot (exception excluded later, by exc_valid).
+    logic s_mret, s_genter, s_gexit, s_gret, s_tag, s_csr;
+    assign s_mret   = is_mret;
+    assign s_genter = ~is_mret & is_genter;
+    assign s_gexit  = ~is_mret & ~is_genter & is_gexit & G;
+    assign s_gret   = ~is_mret & ~is_genter & ~(is_gexit & G) & is_gret & GT;
+    assign s_tag    = ~ret_taken & tag_async_set;   // ret_taken = OR of steps 2..5
+    assign s_csr    = ~ret_taken & ~tag_async_set & csr_req;
+
+    logic go, csr_go;              // this cycle commits (not stalled); a software write would
+    assign go     = ~stall;
+    assign csr_go = go & s_csr;
+
+    // Software write enables: (early part) & ~exc_valid. Lock checks are part of the early term.
+    logic en_mtvec, en_mscratch, en_ktrr_base, en_ktrr_limit, en_ktrr_locked;
+    logic en_aprr, en_sprr, en_mte_ctrl, en_mte_seed, en_gxf_vec, en_gxf_tvec, en_gxf_protect;
+    logic [3:0] en_pmpcfg, en_pmpaddr, en_iakey, en_dakey;
+    logic [3:0] pmpaddr_locked;
+    // pmpaddr[i] is read-only when entry i is locked, or when entry i+1 is a locked TOR
+    // entry (its base is pmpaddr[i]).
+    assign pmpaddr_locked[0] = pmpcfg0[7]  | (pmpcfg0[15] & (pmpcfg0[12:11] == 2'b01));
+    assign pmpaddr_locked[1] = pmpcfg0[15] | (pmpcfg0[23] & (pmpcfg0[20:19] == 2'b01));
+    assign pmpaddr_locked[2] = pmpcfg0[23] | (pmpcfg0[31] & (pmpcfg0[28:27] == 2'b01));
+    assign pmpaddr_locked[3] = pmpcfg0[31];
+
+    assign en_mtvec       = (csr_go & (csr_addr == 12'h305)) & ~exc_valid;
+    assign en_mscratch    = (csr_go & (csr_addr == 12'h340)) & ~exc_valid;
+    for (genvar i = 0; i < 4; i++) begin : g_csr_en
+        // PMP config: locked bytes are read-only.
+        assign en_pmpcfg[i]  = (csr_go & (csr_addr == 12'h3A0) & ~pmpcfg0[8*i+7]) & ~exc_valid;
+        assign en_pmpaddr[i] = (csr_go & (csr_addr == 12'(12'h3B0 + i)) & ~pmpaddr_locked[i]) & ~exc_valid;
+        assign en_iakey[i]   = (csr_go & (csr_addr == 12'(12'h7C0 + i))) & ~exc_valid;
+        assign en_dakey[i]   = (csr_go & (csr_addr == 12'(12'h7C4 + i))) & ~exc_valid;
+    end
+    assign en_ktrr_base   = (csr_go & (csr_addr == 12'h7C8) & ~ktrr_locked) & ~exc_valid;
+    assign en_ktrr_limit  = (csr_go & (csr_addr == 12'h7C9) & ~ktrr_locked) & ~exc_valid;
+    assign en_ktrr_locked = (csr_go & (csr_addr == 12'h7CA) & ~ktrr_locked) & ~exc_valid;
+    assign en_aprr        = (csr_go & (csr_addr == CSR_APRR)) & ~exc_valid;
+    assign en_sprr        = (csr_go & (csr_addr == CSR_SPRR) & ~sprr[30]) & ~exc_valid; // write-once, like ktrr_lock
+    assign en_mte_ctrl    = (csr_go & (csr_addr == CSR_MTE_CTRL)) & ~exc_valid;
+    assign en_mte_seed    = (csr_go & (csr_addr == CSR_MTE_SEED)) & ~exc_valid;
+    // The LFSR reseed pulse: same as the old csr_req & ~trap_taken & addr, with ~ret_taken early
+    // and exc_valid last (no ~tag_async_set or ~stall: kept bit-exact with the old pulse).
+    assign mte_seed_we    = (csr_req & ~ret_taken & (csr_addr == CSR_MTE_SEED)) & ~exc_valid;
+    // Frozen once gxf_protect is set: not even guarded code can move the call gate or the
+    // guarded trap vector after commit.
+    assign en_gxf_vec     = (csr_go & (csr_addr == CSR_GXF_VEC)  & ~gxf_protect) & ~exc_valid;
+    assign en_gxf_tvec    = (csr_go & (csr_addr == CSR_GXF_TVEC) & ~gxf_protect) & ~exc_valid;
+    assign en_gxf_protect = (csr_go & (csr_addr == CSR_GXF_CTRL) & ~gxf_protect) & ~exc_valid; // write-once
+
+    // APRR: free until locked (b31, sticky). Once locked the mask can only tighten (AND):
+    // dropped permissions never come back.
+    logic [31:0] nx_aprr;
+    assign nx_aprr = aprr[31] ? (32'h8000_0000 | {20'b0, aprr[11:0] & csr_new_val[11:0]}) : csr_new_val;
+
+    // mstatus is WARL to the fields this core defines: MIE[3], MPIE[7], MPP[12:11] (legal
+    // U=00/M=11, else keep old: F11). All other bits read 0, including b13 (ex-MPG, retired by
+    // the Phase 6 guarded-exception model). Trap entry: MPP = priv, MPIE = MIE, MIE = 0.
+    // MRET: MIE = MPIE, MPIE = 1, MPP = U.
+    logic        en_mstatus;
+    logic [31:0] nx_mstatus, trap_mstatus, mret_mstatus, sw_mstatus;
+    assign trap_mstatus = {mstatus[31:13], priv_mode, mstatus[10:8], mstatus[3],
+                           mstatus[6:4], 1'b0, mstatus[2:0]};
+    assign mret_mstatus = {mstatus[31:13], 2'b00, mstatus[10:8], 1'b1,
+                           mstatus[6:4], mstatus[7], mstatus[2:0]};
+    assign sw_mstatus   = {19'b0,
+                           (csr_new_val[12:11] == 2'b00 || csr_new_val[12:11] == 2'b11)
+                               ? csr_new_val[12:11] : mstatus[12:11],
+                           3'b0, csr_new_val[7], 3'b0, csr_new_val[3], 3'b0};
+    assign en_mstatus = exc_valid ? (go & ~g_trap)
+                                  : (go & (s_mret | (s_csr & (csr_addr == 12'h300))));
+    assign nx_mstatus = exc_valid ? trap_mstatus : (s_mret ? mret_mstatus : sw_mstatus);
+
+    // Kernel trap state: written by a normal or nested-guarded exception, never by a guarded
+    // one (the untrusted kernel is never in that loop, A1). A nested guarded fault drops to
+    // the kernel with a distinct cause and no guarded resume path.
+    logic        en_mepc, en_mcause, en_mtval;
+    logic [31:0] nx_mepc, nx_mcause, nx_mtval;
+    assign en_mepc   = exc_valid ? (go & ~g_trap) : (csr_go & (csr_addr == 12'h341));
+    assign en_mcause = exc_valid ? (go & ~g_trap) : (csr_go & (csr_addr == 12'h342));
+    assign en_mtval  = exc_valid ? (go & ~g_trap) : (csr_go & (csr_addr == 12'h343));
+    assign nx_mepc   = exc_valid ? pc_current : csr_new_val;
+    assign nx_mcause = exc_valid ? {27'b0, g_double ? CAUSE_GXF_DOUBLE : trap_cause} : csr_new_val;
+    assign nx_mtval  = exc_valid ? trap_val : csr_new_val;
+
+    // Privilege: M on a kernel trap, MPP on mret, the saved mode on gexit.
+    logic       en_priv;
+    logic [1:0] nx_priv;
+    assign en_priv = exc_valid ? (go & ~g_trap) : (go & (s_mret | s_gexit));
+    assign nx_priv = exc_valid ? 2'b11 : (s_mret ? mstatus[12:11] : gxf_ret[1:0]);
+
+    // G rises only on genter (which lands at the frozen gxf_vec); MRET never raises it (A1).
+    // It falls on mret, gexit and a nested guarded fault.
+    logic en_G, nx_G;
+    assign en_G = exc_valid ? (go & g_double) : (go & (s_mret | s_genter | s_gexit));
+    assign nx_G = ~exc_valid & s_genter;
+
+    // GT: set by a guarded exception, cleared by a nested one, by gexit and by gret (which
+    // resumes the faulted guarded code at gxf_epc; G stays 1).
+    logic en_GT, nx_GT;
+    assign en_GT = exc_valid ? (go & G) : (go & (s_gexit | s_gret));
+    assign nx_GT = exc_valid & ~GT;
+
+    // gxf_trap_in_guard: sticky on any trap taken while G=1, software-clearable.
+    logic en_gtig, nx_gtig;
+    assign en_gtig = exc_valid ? (go & G) : (csr_go & (csr_addr == CSR_GXF_CTRL));
+    assign nx_gtig = exc_valid | csr_new_val[2];
+
+    // Guarded exception record. gxf_epc is guarded-writable: the guarded handler adjusts it
+    // (e.g. +4) to skip a faulting instruction before gret; guarded-only gating (G required
+    // once PROTECT) is enforced upstream via is_guarded_csr. gxf_cause/gxf_tval are
+    // hardware-only (no software write path: software read-only).
+    logic        en_gxf_epc, en_gxf_rec;
+    logic [31:0] nx_gxf_epc;
+    assign en_gxf_epc = exc_valid ? (go & g_trap) : (csr_go & (csr_addr == CSR_GXF_EPC));
+    assign nx_gxf_epc = exc_valid ? pc_current : csr_new_val;
+    assign en_gxf_rec = exc_valid & (go & g_trap);
+
+    // gxf_ret is hardware-only (written by genter, read by gexit): no software write path,
+    // closing the A1 gxf_ret redirect facet. A nested (G=1) genter is caught as gxf_illegal
+    // upstream and arrives here as an exception. Saves PC+4 (call-gate return), not PC.
+    logic en_gxf_ret;
+    assign en_gxf_ret = (go & s_genter) & ~exc_valid;
+
+    // MTE async fault: sticky, only the first fault is latched until software clears it.
+    // mte_status is clear-only for software: hardware sets it, csrc clears it.
+    logic       en_mte_status, en_mte_fault_addr, tag_latch;
+    logic [1:0] nx_mte_status;
+    assign tag_latch         = s_tag & ~mte_status[0];
+    assign en_mte_status     = (go & (tag_latch | (s_csr & (csr_addr == CSR_MTE_STATUS)))) & ~exc_valid;
+    assign en_mte_fault_addr = (go & (tag_latch | (s_csr & (csr_addr == CSR_MTE_FAULT_ADDR)))) & ~exc_valid;
+    assign nx_mte_status     = s_tag ? {tag_is_store, 1'b1} : (mte_status & csr_new_val[1:0]);
+
     always_ff @(posedge clk) begin
         if (reset) begin
             mstatus   <= 32'b0;
@@ -225,158 +375,43 @@ module csr_unit
             mte_status     <= 2'b00;
             mte_fault_addr <= 32'b0;
             priv_mode <= 2'b11;
-        end else if (!stall) begin
-            // B1: no architectural trap/CSR state may move while the pipeline is stalled
-            // (PAC/AUT); the frozen instruction has not retired. Gating the whole block on
-            // ~stall makes a fault coincident with a PAC stall wait for the stall to clear.
-            if (exc_valid) begin
-                if (G && !GT) begin
-                    // Guarded exception: self-handle at gxf_tvec, stay guarded, leave the
-                    // kernel's trap state untouched -- the untrusted kernel is never in the loop (A1).
-                    gxf_epc           <= pc_current;
-                    gxf_cause         <= {27'b0, trap_cause};
-                    gxf_tval          <= trap_val;
-                    GT                <= 1'b1;
-                    gxf_trap_in_guard <= 1'b1;
-                end else if (G && GT) begin
-                    // Nested guarded fault (the guarded handler itself faulted): terminal.
-                    // Drop to the kernel with a distinct cause and NO guarded resume path.
-                    mepc   <= pc_current;
-                    mcause <= {27'b0, CAUSE_GXF_DOUBLE};
-                    mtval  <= trap_val;
-                    mstatus[12:11] <= priv_mode;
-                    mstatus[7]     <= mstatus[3];
-                    mstatus[3]     <= 1'b0;
-                    priv_mode      <= 2'b11;
-                    G              <= 1'b0;
-                    GT             <= 1'b0;
-                    gxf_trap_in_guard <= 1'b1;
-                end else begin
-                    // Normal exception (G=0): standard M-mode trap entry.
-                    mepc   <= pc_current;
-                    mcause <= {27'b0, trap_cause};
-                    mtval  <= trap_val;
-                    mstatus[12:11] <= priv_mode;  // MPP
-                    mstatus[7]     <= mstatus[3]; // MPIE = MIE
-                    mstatus[3]     <= 1'b0;       // MIE = 0
-                    priv_mode      <= 2'b11;      // enter M-mode
-                end
-            end else if (is_mret) begin
-                // MRET never raises G (the MPG resume path is gone): G rises only via genter,
-                // so plain M-mode can't choose a PC at which G becomes 1 (A1).
-                priv_mode      <= mstatus[12:11]; // restore from MPP
-                G              <= 1'b0;
-                mstatus[3]     <= mstatus[7];     // MIE = MPIE
-                mstatus[7]     <= 1'b1;
-                mstatus[12:11] <= 2'b00;          // MPP = U
-            end else if (is_genter) begin
-                // M-mode-only (controller). A nested (G=1) genter is caught as gxf_illegal
-                // upstream and routes here as a guarded exception, not this branch. Saves
-                // PC+4 (call-gate return), not PC.
-                gxf_ret <= {pc_plus4[31:2], priv_mode};
-                G       <= 1'b1;
-            end else if (is_gexit && G) begin
-                // Return to the genter call site (or, from a guarded handler, abort the
-                // guarded session); clears GT too. gexit with G=0 is illegal upstream.
-                priv_mode <= gxf_ret[1:0];
-                G         <= 1'b0;
-                GT        <= 1'b0;
-            end else if (is_gret && GT) begin
-                // Phase 6: resume the faulted guarded code at gxf_epc (redirect in the
-                // trap_pc mux); G stays 1, the guarded-trap context ends. gret with GT=0
-                // is illegal upstream.
-                GT <= 1'b0;
-            end else if (tag_async_set) begin
-                // Sticky: only the first fault is latched until software clears it.
-                // Mutually exclusive with csr_write below (a load/store can't also be a CSR op).
-                if (!mte_status[0]) begin
-                    mte_status[0]  <= 1'b1;
-                    mte_status[1]  <= tag_is_store;
-                    mte_fault_addr <= tag_fault_addr;
-                end
-            end else if (csr_req) begin
-                // csr_req, not csr_write: reaching this branch already implies ~exc_valid,
-                // ~is_mret, ~is_genter, ~(is_gexit & G), ~(is_gret & GT) -- i.e. ~trap_taken --
-                // so the late trap_taken stays out of every CSR register's write path (perf C1).
-                case (csr_addr)
-                    // mstatus is WARL to the fields this core defines: MIE[3], MPIE[7], MPP[12:11]
-                    // (legal U=00/M=11, else keep old -- F11). All other bits read 0, including
-                    // b13 (ex-MPG, retired by the Phase 6 guarded-exception model).
-                    12'h300: mstatus <= {19'b0,
-                                         (csr_new_val[12:11] == 2'b00 || csr_new_val[12:11] == 2'b11)
-                                             ? csr_new_val[12:11] : mstatus[12:11],
-                                         3'b0, csr_new_val[7], 3'b0, csr_new_val[3], 3'b0};
-                    // mtvec MODE (b1:0) is WARL to 0 (direct): no vectored trap delivery, so
-                    // MODE bits must not survive to be used as a trap PC (audit F11).
-                    12'h305: mtvec    <= {csr_new_val[31:2], 2'b00};
-                    12'h340: mscratch <= csr_new_val;
-                    12'h341: mepc     <= csr_new_val;
-                    12'h342: mcause   <= csr_new_val;
-                    12'h343: mtval    <= csr_new_val;
-                    12'h3A0: begin
-                        // PMP config: locked bytes are read-only
-                        if (!pmpcfg0[7])  pmpcfg0[7:0]   <= csr_new_val[7:0];
-                        if (!pmpcfg0[15]) pmpcfg0[15:8]  <= csr_new_val[15:8];
-                        if (!pmpcfg0[23]) pmpcfg0[23:16] <= csr_new_val[23:16];
-                        if (!pmpcfg0[31]) pmpcfg0[31:24] <= csr_new_val[31:24];
-                    end
-                    12'h3B0: begin
-                        // Also blocked if the next entry uses TOR and is locked
-                        if (!pmpcfg0[7] && !(pmpcfg0[15] && pmpcfg0[12:11] == 2'b01))
-                            pmpaddr[0] <= csr_new_val;
-                    end
-                    12'h3B1: begin
-                        if (!pmpcfg0[15] && !(pmpcfg0[23] && pmpcfg0[20:19] == 2'b01))
-                            pmpaddr[1] <= csr_new_val;
-                    end
-                    12'h3B2: begin
-                        if (!pmpcfg0[23] && !(pmpcfg0[31] && pmpcfg0[28:27] == 2'b01))
-                            pmpaddr[2] <= csr_new_val;
-                    end
-                    12'h3B3: begin
-                        if (!pmpcfg0[31])
-                            pmpaddr[3] <= csr_new_val;
-                    end
-                    12'h7C0: pac_ia_key[0] <= csr_new_val;
-                    12'h7C1: pac_ia_key[1] <= csr_new_val;
-                    12'h7C2: pac_ia_key[2] <= csr_new_val;
-                    12'h7C3: pac_ia_key[3] <= csr_new_val;
-                    12'h7C4: pac_da_key[0] <= csr_new_val;
-                    12'h7C5: pac_da_key[1] <= csr_new_val;
-                    12'h7C6: pac_da_key[2] <= csr_new_val;
-                    12'h7C7: pac_da_key[3] <= csr_new_val;
-                    12'h7C8: if (!ktrr_locked) ktrr_base  <= csr_new_val;
-                    12'h7C9: if (!ktrr_locked) ktrr_limit <= csr_new_val;
-                    12'h7CA: if (!ktrr_locked) ktrr_locked <= csr_new_val[0];
-                    CSR_APRR: begin
-                        // Free until locked (b31, sticky). Once locked, mask can only
-                        // tighten (AND) -- dropped permissions never come back.
-                        if (!aprr[31]) aprr <= csr_new_val;
-                        else           aprr <= 32'h8000_0000 | (aprr[11:0] & csr_new_val[11:0]);
-                    end
-                    CSR_SPRR: if (!sprr[30]) sprr <= csr_new_val; // write-once, like ktrr_lock
-                    CSR_MTE_CTRL:       mte_ctrl       <= csr_new_val;
-                    CSR_MTE_SEED:       mte_seed       <= csr_new_val;
-                    CSR_MTE_STATUS:     mte_status     <= mte_status & csr_new_val[1:0]; // clear-only: HW sets, SW can only clear (csrc)
-                    CSR_MTE_FAULT_ADDR: mte_fault_addr <= csr_new_val;
-                    // Frozen once gxf_protect is set -- not even guarded code can move the
-                    // call gate / guarded trap vector after commit.
-                    CSR_GXF_VEC:  if (!gxf_protect) gxf_vec  <= csr_new_val;
-                    CSR_GXF_TVEC: if (!gxf_protect) gxf_tvec <= csr_new_val;  // Phase 6, frozen like gxf_vec
-                    // gxf_epc is guarded-writable: the guarded handler adjusts it (e.g. +4) to
-                    // skip a faulting instruction before gret. Guarded-only gating (G required
-                    // once PROTECT) is enforced upstream via is_guarded_csr. gxf_cause/gxf_tval
-                    // are hardware-only (no write case -> writes ignored, software read-only).
-                    CSR_GXF_EPC:  gxf_epc <= csr_new_val;
-                    // gxf_ret is hardware-only now (written by genter, read by gexit): no SW
-                    // write path, closing the A1 gxf_ret redirect facet.
-                    CSR_GXF_CTRL: begin
-                        if (!gxf_protect) gxf_protect <= csr_new_val[1]; // write-once
-                        gxf_trap_in_guard <= csr_new_val[2];             // software-clearable
-                    end
-                    default: ;
-                endcase
+        end else begin
+            if (en_mstatus)  mstatus  <= nx_mstatus;
+            // mtvec MODE (b1:0) is WARL to 0 (direct): no vectored trap delivery, so MODE bits
+            // must not survive to be used as a trap PC (audit F11).
+            if (en_mtvec)    mtvec    <= {csr_new_val[31:2], 2'b00};
+            if (en_mscratch) mscratch <= csr_new_val;
+            if (en_mepc)     mepc     <= nx_mepc;
+            if (en_mcause)   mcause   <= nx_mcause;
+            if (en_mtval)    mtval    <= nx_mtval;
+            for (int i = 0; i < 4; i++) begin
+                if (en_pmpcfg[i])  pmpcfg0[8*i +: 8] <= csr_new_val[8*i +: 8];
+                if (en_pmpaddr[i]) pmpaddr[i]    <= csr_new_val;
+                if (en_iakey[i])   pac_ia_key[i] <= csr_new_val;
+                if (en_dakey[i])   pac_da_key[i] <= csr_new_val;
             end
+            if (en_ktrr_base)   ktrr_base   <= csr_new_val;
+            if (en_ktrr_limit)  ktrr_limit  <= csr_new_val;
+            if (en_ktrr_locked) ktrr_locked <= csr_new_val[0];
+            if (en_aprr)        aprr        <= nx_aprr;
+            if (en_sprr)        sprr        <= csr_new_val;
+            if (en_priv)        priv_mode   <= nx_priv;
+            if (en_G)           G           <= nx_G;
+            if (en_GT)          GT          <= nx_GT;
+            if (en_gtig)        gxf_trap_in_guard <= nx_gtig;
+            if (en_gxf_protect) gxf_protect <= csr_new_val[1];
+            if (en_gxf_vec)     gxf_vec     <= csr_new_val;
+            if (en_gxf_tvec)    gxf_tvec    <= csr_new_val;
+            if (en_gxf_ret)     gxf_ret     <= {pc_plus4[31:2], priv_mode};
+            if (en_gxf_epc)     gxf_epc     <= nx_gxf_epc;
+            if (en_gxf_rec) begin
+                gxf_cause <= {27'b0, trap_cause};
+                gxf_tval  <= trap_val;
+            end
+            if (en_mte_ctrl)       mte_ctrl       <= csr_new_val;
+            if (en_mte_seed)       mte_seed       <= csr_new_val;
+            if (en_mte_status)     mte_status     <= nx_mte_status;
+            if (en_mte_fault_addr) mte_fault_addr <= s_tag ? tag_fault_addr : csr_new_val;
         end
     end
 

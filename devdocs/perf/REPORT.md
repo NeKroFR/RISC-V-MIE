@@ -16,12 +16,12 @@ default area-oriented script and are kept for continuity (they wobble by ±2).
 
 | metric | baseline | now |
 |---|---:|---:|
-| **Whole core, ks-fast** | **82** | **42** (−49%) |
-| **Whole core, ks-bal** | **78** | **41** (−47%) |
+| **Whole core, ks-fast** | **82** | **40** (−51%) |
+| **Whole core, ks-bal** | **78** | **40** (−49%) |
 | Whole core, security tied off (ks-fast / ks-bal) | 54 / 50 | 37 / 37 |
-| Security stack's cost on the critical path (ks-fast) | +28 | +5 |
+| Security stack's cost on the critical path (ks-fast / ks-bal) | +28 / +28 | +3 / +5 |
 | Whole core, default abc + KS adders | 102 | 70 |
-| Whole core, default abc + ripple (legacy) | 117 | 80 |
+| Whole core, default abc + ripple (legacy) | 117 | 81 |
 | Data address ready (ks-fast) | 34 | 19 |
 | pc_next → PC (ks-fast) | 74 | 37 |
 | mtval (ks-fast) | 82 | 37 |
@@ -73,8 +73,9 @@ cases (below), not from a slowdown. PAC/M-ext stall cycles across the suite: 465
 | `67a3530` | **C11 + C13** first-match mux tree in PMP, flat exc_valid, early/late cause split: 48 → 47 (ks-bal 46 → 44) |
 | `c2ec92d` | **C12** fetch-side PMP check restructured like the data side: 47 → 42 (ks-bal 44 → 41) |
 | `33ae772` | bench baseline regenerated after C10 |
+| "explicit csr write enables" | **C14** explicit per-register CSR write enables, `exc_valid` last: 42 → 40 (ks-bal 41 → 40) |
 
-**How each change was verified.** Combinational restructures (C1, C2, C5, C6, C8, C11–C13) are
+**How each change was verified.** Combinational restructures (C1, C2, C5, C6, C8, C11–C14) are
 proven equivalent to their parent by `make equiv` (every register and output; fault priority
 and lock/mask semantics bit-exact), each with a mutation that the proof must reject. C5 changes
 the address on non-memory cycles, where it is a don't-care; the proof covers an `is_memop ? agu
@@ -121,12 +122,10 @@ reference-model asserts; the "formally proven" claim was overstated.
 
 ## Remaining opportunities (ranked)
 
-1. **CSR-file write enables** (the current limit: 41 ks-bal). They arrive ~6 levels after
-   `exc_valid` (35), because yosys extracts each register's enable from `csr_unit`'s large
-   if/else block and abc folds the fault OR into it. Explicit per-register enable/next logic
-   with `exc_valid` as the last select should reach ~exc_valid + 2 (≈ 37–38). It is a rewrite of
-   the most security-sensitive state (locks, G/GT, mstatus), so it should be its own reviewed
-   change, gated by `make equiv` (now sound).
+1. ~~**CSR-file write enables**~~ done (C14, 42 → 40). The path now ends on many endpoints at
+   once (CSR enables, regfile write, PC, memory port, tag RAM), all at `exc_valid` (36) + 2..4.
+   Further gains have to come from before `exc_valid`: the PMP match (below) and the MTE
+   tag-RAM read (~33, inherent to a 4096-entry mux).
 2. **Divide** (18 cycles): an SRT radix-4 divider with a carry-save remainder could do 2–3 digits
    per cycle (≈ 8–10 cycles), with a correction step in the result cycle. Constant time is easy
    to keep; the correction and digit selection are the risk. Few divides in the bench.
