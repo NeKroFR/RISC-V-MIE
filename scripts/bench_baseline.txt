@@ -11,7 +11,7 @@ misalign_test 1839
 mte_tag0_evade 1708
 mte_test 3689
 mte_uaf 3442
-mul_test 8350
+mul_test 8302
 pac_test 2925
 pmp_test 3612
 priv_test 1991
