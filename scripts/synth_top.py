@@ -21,7 +21,11 @@
 # per bit. abc's DEFAULT script (used by `make synth`) also restructures for area and loses
 # the prefix structure (a bare 32-bit KS adder maps to 48 levels, vs 11 with `-fast`), so
 # `ks-fast` (KS techmap + `abc -g simple -fast`) is the metric that tracks the RTL's own
-# structure and is the one to optimize against; `ks`/`ripple` are kept for continuity.
+# structure; `ks`/`ripple` are kept for continuity. `ks-bal` adds an AIG `balance` pass
+# (`strash; balance; dretime; map`): it reassociates AND/OR trees by arrival depth, as any
+# timing-driven flow does, so it doesn't charge the RTL for the order a late signal is ANDed
+# into an enable chain. A real gain should show on ks-fast AND ks-bal; one that shows only on
+# ks-fast is likely a reassociation a real tool would do anyway.
 #
 # Usage: synth_top.py [--variants full,secoff,...] [--adders ks,ripple] [--keep-work]
 # Numbers are relative 2-input-gate levels, not ns. Uses yowasp-yosys (sandbox: the work dir
@@ -89,7 +93,9 @@ def prep(variant):
 def run(variant, adder):
     d = f"{WORK}/{variant}"
     tm = "techmap" if adder == "ripple" else "techmap -map +/techmap.v -map +/choices/kogge-stone.v"
-    abc = "abc -g simple -fast" if adder.endswith("-fast") else "abc -g simple"
+    abc = ("abc -g simple -fast" if adder.endswith("-fast")
+           else 'abc -g simple -script "+strash;balance;dretime;map"' if adder.endswith("-bal")
+           else "abc -g simple")
     ys = f"{d}/{adder}.ys"
     files = " ".join(f"{d}/{m}.sv" for m in ORDER)
     open(ys, "w").write(f"""read_verilog -sv {files}
@@ -119,7 +125,7 @@ write_json {d}/{adder}.json
 def main():
     args = sys.argv[1:]
     variants = list(VARIANTS)
-    adders = ["ks-fast", "ks", "ripple"]
+    adders = ["ks-fast", "ks-bal", "ks", "ripple"]
     keep = "--keep-work" in args
     if "--variants" in args:
         variants = args[args.index("--variants") + 1].split(",")
