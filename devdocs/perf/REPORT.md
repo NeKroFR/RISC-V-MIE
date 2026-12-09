@@ -73,7 +73,7 @@ cases (below), not from a slowdown. PAC/M-ext stall cycles across the suite: 465
 | `67a3530` | **C11 + C13** first-match mux tree in PMP, flat exc_valid, early/late cause split: 48 → 47 (ks-bal 46 → 44) |
 | `c2ec92d` | **C12** fetch-side PMP check restructured like the data side: 47 → 42 (ks-bal 44 → 41) |
 | `33ae772` | bench baseline regenerated after C10 |
-| "explicit csr write enables" | **C14** explicit per-register CSR write enables, `exc_valid` last: 42 → 40 (ks-bal 41 → 40) |
+| `daada16` | **C14** explicit per-register CSR write enables, `exc_valid` last: 42 → 40 (ks-bal 41 → 40) |
 
 **How each change was verified.** Combinational restructures (C1, C2, C5, C6, C8, C11–C14) are
 proven equivalent to their parent by `make equiv` (every register and output; fault priority
