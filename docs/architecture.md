@@ -60,8 +60,8 @@ adders, structure-preserving `abc -fast`; relative, not ns). See `devdocs/perf/`
 
 | | levels |
 |---|---:|
-| Whole core, all features | **48** (82 at baseline; 69 after perf C1, 62 after C2, 49 after C5, 48 after C7) |
-| Whole core, security tied off | 38 (54 at baseline; 52 after C1/C2, 45 after C6, 38 after C7) |
+| Whole core, all features | **42** (82 at baseline; 69 after perf C1, 62 after C2, 49 after C5, 48 after C7, 47 after C11/C13, 42 after C12) |
+| Whole core, security tied off | 37 (54 at baseline; 52 after C1/C2, 45 after C6, 38 after C7, 37 after C8) |
 | Data address ready (`mem_addr`) | 19 (33 before C5) |
 
 Path: `instr` → regfile → dedicated address adder (perf C5) → `mem_addr` → PMP match →

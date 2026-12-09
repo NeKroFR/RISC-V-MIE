@@ -153,17 +153,20 @@ module pmp_unit (
     // Instruction fetch permission check. SPRR remap then APRR mask gate the effective X;
     // reset values (sprr_en=0, aprr_mask=all-1s) reproduce plain PMP exactly. Overlay denial
     // here still reports cause 1, not 26 (see riscv_cpu.sv) -- fetch faults aren't split into
-    // a separate overlay cause. (pc comes straight from a register, so this side is not on
-    // the critical path and keeps the simple select-then-remap form.)
+    // a separate overlay cause. The select-then-remap form below is the reference; the
+    // synthesized check is pmp_instr_fault further down (perf C12, same restructure as the
+    // data side): it feeds every exception, so its ~31 levels from the pc register sat on the
+    // critical path through the early fault tiers.
+    logic ref_instr_fault;
     always_comb begin
         if (instr_found) begin
             if (priv_mode == 2'b11)
-                pmp_instr_fault = instr_l & ~instr_x_eff;
+                ref_instr_fault = instr_l & ~instr_x_eff;
             else
-                pmp_instr_fault = ~instr_x_eff;
+                ref_instr_fault = ~instr_x_eff;
         end else begin
             // No match: deny U-mode only if PMP is active
-            pmp_instr_fault = (priv_mode == 2'b00) & any_active;
+            ref_instr_fault = (priv_mode == 2'b00) & any_active;
         end
     end
 
@@ -179,6 +182,7 @@ module pmp_unit (
     logic [2:0] ent_code   [4];
     logic [2:0] ent_remap  [4];
     logic       ld_fault_ent [4], st_fault_ent [4], ld_raw_ent [4], st_raw_ent [4];
+    logic       x_fault_ent  [4];
     assign m_mode = (priv_mode == 2'b11);
     generate
         for (i = 0; i < 4; i++) begin : pmp_data_perm
@@ -188,6 +192,7 @@ module pmp_unit (
             assign st_raw_ent[i]   = (L[i] | ~m_mode) & ~W[i];
             assign ld_fault_ent[i] = (L[i] | ~m_mode) & ~(ent_remap[i][0] & aprr_mask[i*3]);
             assign st_fault_ent[i] = (L[i] | ~m_mode) & ~(ent_remap[i][1] & aprr_mask[i*3 + 1]);
+            assign x_fault_ent[i]  = (L[i] | ~m_mode) & ~(ent_remap[i][2] & aprr_mask[i*3 + 2]);
         end
     endgenerate
     // First-match select as a balanced mux tree over the (late) match bits, with the
@@ -201,6 +206,11 @@ module pmp_unit (
     endfunction
     logic u_nomatch;
     assign u_nomatch = (priv_mode == 2'b00) & any_active;
+
+    // Fetch (perf C12): per-entry X denial from CSR state, first-match mux tree on the pc.
+    assign pmp_instr_fault = first4(instr_match[0], instr_match[1], instr_match[2], instr_match[3],
+                                    x_fault_ent[0], x_fault_ent[1], x_fault_ent[2], x_fault_ent[3],
+                                    u_nomatch);
 
     logic raw_load_fault, raw_store_fault;
     assign pmp_load_fault  = first4(data_match[0], data_match[1], data_match[2], data_match[3],
@@ -289,6 +299,7 @@ module pmp_unit (
         assert (raw_load_fault  == ref_raw_load_fault);
         assert (raw_store_fault == ref_raw_store_fault);
         assert (pmp_data_fault  == (pmp_load_fault | pmp_store_fault));   // perf C11
+        assert (pmp_instr_fault == ref_instr_fault);                       // perf C12
         assert (load_overlay  == (pmp_load_fault  & ~raw_load_fault));      // perf C13
         assert (store_overlay == (pmp_store_fault & ~raw_store_fault));
     end
