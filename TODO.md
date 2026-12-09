@@ -13,15 +13,17 @@ made iterative — see below), B5 (`tag_ram` power-on init), T3 (combined-fault 
 `programs/combined_fault/`).
 
 B3 (critical path): RV32M moved off the single-cycle path into the iterative `muldiv_unit`.
-Perf pass (2026-12-08, `devdocs/perf/REPORT.md`): first whole-core depth measurement
-(`make synth-top`); critical path 82 -> 62 levels (fault merge flattened, SPRR/APRR applied per
-PMP entry off the address path), PAC 15 -> 7 cycles, RV32M 34 -> 18 cycles (constant-time),
-`make equiv` formal-equivalence gate. Note: `make synth`'s default abc inflates adders ~4x; use
-`make synth-top` for timing decisions.
+Perf pass (2026-12-08/09, `devdocs/perf/REPORT.md`): whole-core critical path 82 -> 42 levels
+(ks-fast; 78 -> 41 balanced), the security stack now costs +5 levels on it (was +28); PAC
+15 -> 7 cycles, MUL 34 -> 6, DIV 34 -> 18 (latency opcode-only, constant-time). `make equiv`
+(formal equivalence, black boxes cut into shared free inputs since 7cafb5a) gates every
+combinational restructure. Note: `make synth`'s default abc inflates adders ~4x; use
+`make synth-top` (ks-fast and ks-bal) for timing decisions.
 
 Open (perf follow-ups, ranked in devdocs/perf/REPORT.md):
 
-- Dedicated AGU adder; 3 QARMA steps/cycle; radix-16 M-ext.
+- CSR-file write enables (explicit per-register enable logic, exc_valid last): ~41 -> ~38.
+- SRT divider (18 -> ~10 cycles); cheaper PMP NAPOT/NA4 match.
 
 Remaining (environment-limited, not code gaps):
 

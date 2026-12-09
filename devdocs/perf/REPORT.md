@@ -1,26 +1,33 @@
-# Performance report (2026-12-08)
+# Performance report (2026-12-08 / 09)
 
 Baseline: `devdocs/perf/BASELINE.md` (commit `01f8d93`). Goal: faster without weakening any
 MIE primitive. Every change below kept `make test` green (21 programs + QARMA KAT + 49/49
 upstream riscv-tests, SVAs on), had no `make bench` regression, and did not lengthen the
-whole-core critical path.
+whole-core critical path on the two structural metrics (ks-fast, ks-bal).
 
 ## Before / after
 
 ### Logic depth (2-input gate levels, relative, not ns)
 
+`make synth-top` mappings: **ks-fast** (Kogge-Stone adders + `abc -fast`, tracks the RTL's own
+structure) and **ks-bal** (same plus AIG `balance`, i.e. the reassociation any timing-driven
+tool does; added 2026-12-09). A real gain should show on both. `ks` / `ripple` use abc's
+default area-oriented script and are kept for continuity (they wobble by ±2).
+
 | metric | baseline | now |
 |---|---:|---:|
-| **Whole core, ks-fast** (KS adders + `abc -fast`, the metric to optimize against) | **82** | **62** (−24%) |
-| Whole core, security tied off, ks-fast | 54 | 52 |
-| Security stack's share of the critical path | +28 | +10 |
-| Whole core, default abc + KS adders | 102 | 89 |
-| Whole core, default abc + ripple (legacy) | 117 | 102 |
-| pc_next → PC (ks-fast) | 74 | 57 |
-| mtval (ks-fast) | 82 | 62 |
-| Leaf `make synth`: pmp_unit / muldiv_unit | 48 / 121 | 44 / 69 |
-| QARMA engine per-cycle depth (ks-fast) | 21 | 38 |
-| M-ext engine per-cycle depth (ks-fast) | 13–16 | 24–28 |
+| **Whole core, ks-fast** | **82** | **42** (−49%) |
+| **Whole core, ks-bal** | **78** | **41** (−47%) |
+| Whole core, security tied off (ks-fast / ks-bal) | 54 / 50 | 37 / 37 |
+| Security stack's cost on the critical path (ks-fast) | +28 | +5 |
+| Whole core, default abc + KS adders | 102 | 70 |
+| Whole core, default abc + ripple (legacy) | 117 | 80 |
+| Data address ready (ks-fast) | 34 | 19 |
+| pc_next → PC (ks-fast) | 74 | 37 |
+| mtval (ks-fast) | 82 | 37 |
+| Leaf `make synth`: pmp_unit / muldiv_unit | 48 / 121 | 40 / 69 |
+| QARMA engine per-cycle depth (ks-fast) | 21 | 37 |
+| M-ext engine per-cycle depth (ks-fast): multiply / divide | 13–16 | 24–25 / 28 |
 
 ### Latency per op (`make opbench`)
 
@@ -28,15 +35,19 @@ whole-core critical path.
 |---|---:|---:|
 | ALU / load / store (any security config), IRG/STG/LDG | 1 | 1 |
 | PACIA/PACDA/AUTIA/AUTDA | 15 | **7** |
-| MUL/MULH*/DIV*/REM* (every operand, incl. ÷0 and INT_MIN/−1) | 34 | **18** (constant-time) |
+| MUL/MULH/MULHSU/MULHU (every operand) | 34 | **6** |
+| DIV/DIVU/REM/REMU (every operand, incl. ÷0 and INT_MIN/−1) | 34 | **18** |
 | trap entry, MRET, genter, gexit, gret | 1 | 1 |
+
+Latency depends only on the opcode (public), never on operand values: no early termination.
 
 ### Cycles per program (`make bench`)
 
-Only the programs that execute PAC/M-ops changed (the bench is UART-print-bound, CPI 1.00):
-pac_test 3013 → 2925 (−2.9%), mul_test 8494 → 8350 (−1.7%), stall_trap_test 1995 → 1987.
-All others identical. Suite total 69,584 → 69,344; stall cycles 465 → 225.
-`scripts/bench_baseline.txt` regenerated with these counts on 2026-12-09 (user-approved).
+The bench is UART-print-bound (CPI 1.00 outside PAC/M-ext stalls), so only the programs that
+execute PAC/M-ops moved: pac_test 3013 → 2925 (−2.9%), mul_test 8494 → 8302 (−2.3%),
+stall_trap_test 1995 → 1987. aprr_test grew 3872 → 5525 because it now runs two more test
+cases (below), not from a slowdown. PAC/M-ext stall cycles across the suite: 465 → 177.
+`scripts/bench_baseline.txt` regenerated three times, each logged in STATE.md (user-approved).
 
 ## Landed
 
@@ -44,45 +55,80 @@ All others identical. Suite total 69,584 → 69,344; stall cycles 465 → 225.
 |---|---|
 | `b722100` | (pre-perf WIP) gxf: seal IMEM stores once PROTECT is set (A1) |
 | `236a8e9` | riscv-tests: full upstream rv32ui/rv32um (51) vendored, 49 gated in `make test`; env fall-through fix |
-| `01f8d93` | tooling: `make synth-top` (whole-core depth per endpoint, feature variants), `opbench`, `profile`, baseline |
-| `3d0f76b` | `make equiv`: formal equivalence gate (yosys), mutation-tested |
-| `72b03c1` | **C1** one-hot fault merge, trap_val from tiers, exc_valid last into pc_next/CSRs: 82 → 69 |
+| `01f8d93` | tooling: `make synth-top`, `opbench`, `profile`, baseline |
+| `3d0f76b` | `make equiv`: formal equivalence gate (see the soundness fix `7cafb5a` below) |
+| `72b03c1` | **C1** one-hot fault merge, exc_valid last into pc_next/CSRs: 82 → 69 |
 | `e187604` | **C2** SPRR/APRR applied per PMP entry off the address path: 69 → 62 |
-| `2a21548` | **C3** two QARMA steps per cycle: PAC 15 → 7 cycles (KAT + 5000-vector differential) |
-| `21a8df3`, `1cd82d6` | **C4** M-ext 2 bits/cycle: 34 → 18 cycles, constant-time; 33-bit hi/lo multiply, parallel radix-4 divide (200k-op differential) |
+| `2a21548` | **C3** two QARMA steps per cycle: PAC 15 → 7 cycles |
+| `21a8df3`, `1cd82d6` | **C4** M-ext 2 bits/cycle: 34 → 18 cycles; 33-bit multiply, parallel radix-4 divide |
+| `18f1d84` | bench baseline regenerated after C3/C4 |
+| `cf643d6` | aprr_test [7]/[8]: APRR R-mask on loads (closes the coverage gap found by mutation) |
+| `20762ce` | **C6** branches on a dedicated comparator (security-off path 52 → 45) |
+| `caa8f4e` | **C5** dedicated load/store address adder: 62 → 49 |
+| `ff0fbd3` | **C7** QARMA result from a specialized final step pair: 49 → 48 (+8% QARMA cells) |
+| `0e00ad9` | synth-top: ks-bal mapping |
+| `beef1b0` | **C8** trap_val from the early fault tiers only (mtval 48 → 43) |
+| `bf3599b` | **C10** carry-save multiply, 8 steps/cycle: MUL 18 → 6 cycles |
+| `7cafb5a` | **equiv soundness fix** (black boxes cut into shared free inputs); all past proofs re-run |
+| `67a3530` | **C11 + C13** first-match mux tree in PMP, flat exc_valid, early/late cause split: 48 → 47 (ks-bal 46 → 44) |
+| `c2ec92d` | **C12** fetch-side PMP check restructured like the data side: 47 → 42 (ks-bal 44 → 41) |
+| `33ae772` | bench baseline regenerated after C10 |
 
-C1/C2 are proven equivalent to their parents by `make equiv` (all 118 registers matched), so
-fault priority and every lock/mask semantic are bit-exact. C3/C4 change timing only; their
-outputs were checked bit-identical by differential simulation against the old engines.
+**How each change was verified.** Combinational restructures (C1, C2, C5, C6, C8, C11–C13) are
+proven equivalent to their parent by `make equiv` (every register and output; fault priority
+and lock/mask semantics bit-exact), each with a mutation that the proof must reject. C5 changes
+the address on non-memory cycles, where it is a don't-care; the proof covers an `is_memop ? agu
+: alu` variant, plus an SVA. C8/C13 change internal wires only on cycles where nothing reads
+them (`NOMATCH`). Timing changes (C3, C4, C7, C10) were checked bit-identical by differential
+simulation against the previous engine (QARMA 20,000 vectors + KAT; M-ext 200,000 ops incl.
+edge operands), with constant latency.
+
+## The `make equiv` soundness bug (found and fixed 2026-12-09)
+
+While mutation-testing C13, a deliberately wrong gate (PMP-store vs MTE priority swapped)
+"proved" equivalent, although the `combined_fault` program rejects it in simulation. Probes
+confirmed it: forcing MTE's fault to 0, or dropping rd1 from the address, also "proved"
+equivalent. The black-boxed modules (register file, MTE, QARMA, M-ext) stayed in the netlist
+and their outputs were not free variables in the proof, so **every proof before `7cafb5a` only
+covered those outputs at fixed values**. The fix cuts each box into primary inputs/outputs
+named by instance and port, and the script now fails unless both sides expose identical inputs.
+All three probes now fail, and C1, C2, C5, C6 and C8 were re-proven with the fixed tool, each
+against its parent: all hold. Until then those commits were backed by the full test suites and
+reference-model asserts; the "formally proven" claim was overstated.
 
 ## Rejected / not done
 
-- **Early-out MUL/DIV** (leading-zero skip): operand-dependent latency is a timing side channel
-  on a security core. Rejected; constant time kept.
-- **PAC result cache**: replay/leak risk across key, privilege or G changes. Rejected.
-- **Skipping the PAC/M-ext stall when a higher-priority fault is pending**: would put
-  `exc_valid` (the latest signal) on the global stall path, lengthening the critical path to
-  save cycles only on faulting instructions. Rejected.
-- **Precomputing PMP ranges at CSR write (registered)**: unnecessary; C2 gets the gain
-  combinationally from CSR flops with no extra state.
+- **Early-out MUL/DIV** (leading-zero skip): operand-dependent latency is a timing side channel.
+- **PAC result cache**: replay/leak risk across key, privilege or G changes.
+- **Skipping the PAC/M-ext stall when a higher-priority fault is pending**: puts `exc_valid` on
+  the global stall path, lengthening the critical path to save cycles only on faulting ops.
+- **C9, fused add-compare for PMP TOR / KTRR ranges** (carry-save `a + b − c`, so the compare
+  runs beside the address add): built, proven equivalent and 2M-case checked, but **no gain**.
+  PMP's limiting match was NAPOT/NA4 equality, not TOR; the fused 34-bit carry chain is about as
+  deep as add-then-compare under KS; and the extra carry-out slowed the shared adder by 2 levels.
+  Reverted.
+- **Three QARMA steps per cycle** (PAC 7 → 5): its per-cycle depth (~55) would exceed the core's
+  path (now 41–42) and become the critical path. Folding step 2 into the start cycle doesn't
+  save a cycle (13 steps still need 7 cycles at ≤2 full rounds per cycle).
 
 ## Findings along the way
 
-- abc's default script (used by `make synth`) restructures for area and roughly quadruples adder
-  depth (a 32-bit KS adder: 48 levels vs 11 with `-fast`). B3's "1060 → 121" and the leaf
-  numbers are dominated by that; use `make synth-top` (ks-fast) for decisions.
-- `make equiv` first ran with `-undef`, which made black-box outputs X and every proof vacuous.
-  Mutation testing caught it, and it's fixed.
-- Coverage gap (closed 2026-12-09 by aprr_test [7]/[8]): no program exercised an APRR **R**-mask on a **load** (a load-side mutation
-  of the C2 fast path passed every test; the formal proof still covers C2). Worth a test.
+- abc's default script (used by `make synth`) restructures for area and roughly quadruples
+  adder depth; use `make synth-top` (ks-fast and ks-bal) for decisions.
+- `make equiv` first ran with `-undef` (proofs vacuous, caught by mutation), then had the black-box
+  bug above. Mutation-test any proof you rely on.
 - Known open gap (unchanged, not a perf item): `gxf_ret` is not guarded-only.
 
 ## Remaining opportunities (ranked)
 
-1. **Critical path now: address generation (33) + PMP match/first-match (~15) + merge (~8).**
-   A dedicated AGU adder (rs1 + I/S-imm, bypassing the ALU op mux and decode) could take a few
-   levels off the address; PMP TOR compares could be shared between fetch and data. Est. −3..6.
-2. **Three QARMA steps per cycle** (PAC 7 → 5): engine depth ~57, but the AUT output path
-   (3 rounds + compare + merge) would likely exceed 62. Measure first.
-3. **Radix-16 M-ext** (18 → 10 cycles): ~2× per-cycle depth (~50), still under 62.
-4. ~~Add the missing APRR-R-on-load test~~ done 2026-12-09 (aprr_test [7]/[8]).
+1. **CSR-file write enables** (the current limit: 41 ks-bal). They arrive ~6 levels after
+   `exc_valid` (35), because yosys extracts each register's enable from `csr_unit`'s large
+   if/else block and abc folds the fault OR into it. Explicit per-register enable/next logic
+   with `exc_valid` as the last select should reach ~exc_valid + 2 (≈ 37–38). It is a rewrite of
+   the most security-sensitive state (locks, G/GT, mstatus), so it should be its own reviewed
+   change, gated by `make equiv` (now sound).
+2. **Divide** (18 cycles): an SRT radix-4 divider with a carry-save remainder could do 2–3 digits
+   per cycle (≈ 8–10 cycles), with a correction step in the result cycle. Constant time is easy
+   to keep; the correction and digit selection are the risk. Few divides in the bench.
+3. **PMP match depth** (~15 levels after the address): a cheaper NAPOT/NA4 match is the next lever
+   there; the fused-compare route (C9) did not pay.
