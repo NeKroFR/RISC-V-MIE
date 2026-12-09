@@ -73,7 +73,7 @@ outputs were checked bit-identical by differential simulation against the old en
   numbers are dominated by that; use `make synth-top` (ks-fast) for decisions.
 - `make equiv` first ran with `-undef`, which made black-box outputs X and every proof vacuous.
   Mutation testing caught it, and it's fixed.
-- Coverage gap: no program exercises an APRR **R**-mask on a **load** (a load-side mutation
+- Coverage gap (closed 2026-12-09 by aprr_test [7]/[8]): no program exercised an APRR **R**-mask on a **load** (a load-side mutation
   of the C2 fast path passed every test; the formal proof still covers C2). Worth a test.
 - Known open gap (unchanged, not a perf item): `gxf_ret` is not guarded-only.
 
@@ -85,4 +85,4 @@ outputs were checked bit-identical by differential simulation against the old en
 2. **Three QARMA steps per cycle** (PAC 7 → 5): engine depth ~57, but the AUT output path
    (3 rounds + compare + merge) would likely exceed 62. Measure first.
 3. **Radix-16 M-ext** (18 → 10 cycles): ~2× per-cycle depth (~50), still under 62.
-4. Add the missing APRR-R-on-load test (needs a bench regen for aprr_test).
+4. ~~Add the missing APRR-R-on-load test~~ done 2026-12-09 (aprr_test [7]/[8]).

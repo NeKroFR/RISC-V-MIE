@@ -140,6 +140,35 @@ int main() {
     check("mcause=7 (raw PMP, not amplified to 26)", TRAP_MCAUSE, 7);
     check("ro_word unchanged", ro_word, 0x600DF00D);
 
+    // [7]/[8] The load side of the mask: dropping R must make a load fault with cause 26 and
+    // leave the destination register untouched (the handler skips the load, so a sentinel
+    // preloaded into rd must survive). Two different entries, one at a time, so a mask bit
+    // applied to the wrong entry is caught too.
+    print("[7] drop R on entry1 via aprr -> M-mode load faults cause 26... ");
+    write_aprr(APRR(M_NO_X, 0x0u, M_ALL, M_ALL));      // entry1: drop R (W already dropped)
+    TRAP_MCAUSE = 0;
+    TRAP_MTVAL = 0;
+    uint32_t got = 0x5EED5EED;
+    __asm__ volatile("lw %0, 0(%1)" : "+r"(got) : "r"(&target_word) : "memory");
+    check("mcause=26", TRAP_MCAUSE, 26);
+    check("mtval=target", TRAP_MTVAL, (uint32_t)&target_word);
+    check("rd not written", got, 0x5EED5EED);
+    TRAP_MCAUSE = 0;
+    got = 0;
+    __asm__ volatile("lw %0, 0(%1)" : "+r"(got) : "r"(&ro_word) : "memory");
+    check("entry2 load still OK", TRAP_MCAUSE, 0);
+    check("entry2 value", got, 0x600DF00D);
+
+    print("[8] drop R on entry2 too -> its load faults cause 26... ");
+    write_aprr(APRR(M_NO_X, 0x0u, 0x0u, M_ALL));
+    TRAP_MCAUSE = 0;
+    TRAP_MTVAL = 0;
+    got = 0x5EED5EED;
+    __asm__ volatile("lw %0, 0(%1)" : "+r"(got) : "r"(&ro_word) : "memory");
+    check("mcause=26", TRAP_MCAUSE, 26);
+    check("mtval=ro_word", TRAP_MTVAL, (uint32_t)&ro_word);
+    check("rd not written", got, 0x5EED5EED);
+
     print("\n");
     print_hex(pass_count);
     print(" passed, ");

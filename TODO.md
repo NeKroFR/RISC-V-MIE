@@ -22,7 +22,6 @@ PMP entry off the address path), PAC 15 -> 7 cycles, RV32M 34 -> 18 cycles (cons
 Open (perf follow-ups, ranked in devdocs/perf/REPORT.md):
 
 - Dedicated AGU adder; 3 QARMA steps/cycle; radix-16 M-ext.
-- Add a test for an APRR R-mask on a load (coverage gap found by mutation testing).
 
 Remaining (environment-limited, not code gaps):
 
