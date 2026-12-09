@@ -22,8 +22,8 @@ combinational restructure. Note: `make synth`'s default abc inflates adders ~4x;
 
 Open (perf follow-ups, ranked in devdocs/perf/REPORT.md):
 
-- Depth: PMP, MTE and KTRR faults all arrive at 32-33, so only a joint
-  (e.g. sum-addressed) speedup of all three would shorten the path further.
+- None ranked. Depth ceiling measured: even a free address for every security check gives 38 (vs 40),
+  so the joint PMP/MTE/KTRR redesign was rejected (devdocs/perf/REPORT.md).
 
 Remaining (environment-limited, not code gaps):
 

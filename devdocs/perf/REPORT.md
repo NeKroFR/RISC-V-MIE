@@ -148,14 +148,11 @@ whole pass from `01f8d93` to `daada16`:
 
 ## Remaining opportunities (ranked)
 
-1. ~~**CSR-file write enables**~~ done (C14, 42 → 40). The path now ends on many endpoints at
-   once (CSR enables, regfile write, PC, memory port, tag RAM), all at `exc_valid` (36) + 2..4.
-   Further gains have to come from before `exc_valid`, and its three late inputs arrive together
-   (ks-bal: PMP data fault 33, MTE tag check 33, KTRR 32; address 18), so all three would have
-   to speed up at once. The MTE read is a 4096-entry mux tree (log depth already); a
-   sum-addressed PMP/KTRR match (compare rs1 + imm against the bounds without waiting for the
-   add) would need the MTE side too.
+1. ~~**CSR-file write enables**~~ done (C14, 42 → 40). ~~**Joint PMP/MTE/KTRR redesign**~~ measured
+   and rejected: an oracle that gives every security check its address for free reaches only
+   38, so sum-addressed compares could win at most 2 levels (a real version maybe 1) while
+   rewriting the most security-critical logic; a precomputed MTE tag check made it worse (41).
 2. ~~**Divide**~~ done (C15): radix-16 restoring, 18 → 10 cycles. SRT was the alternative; with its
    normalisation and correction cycles it would have landed at ~14-16 cycles.
-3. **PMP match depth** (~15 levels after the address): only pays together with MTE and KTRR
-   (item 1); the fused-compare route (C9) did not pay on its own.
+3. Nothing ranked left on depth: the path is a plateau at `exc_valid` + 2..4 on many endpoints,
+   and the address-side ceiling is 38 (item 1).
