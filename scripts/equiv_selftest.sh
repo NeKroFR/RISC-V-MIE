@@ -37,10 +37,15 @@ MUTANTS=(
   "gxf: guarded trap writes mstatus|csr_unit|assign en_mstatus = exc_valid ? (go & ~g_trap)|assign en_mstatus = exc_valid ? (go)"
 )
 
-run_equiv() { GATE="$G/gate" bash scripts/equiv.sh "$REF" > "$G/last.log" 2>&1; }
-# A real rejection: unproven equivalence points, or a changed set of free inputs. Anything else
-# (a yosys error, a prep failure, an unmatched register) is a broken run, not a rejection.
-rejected() { grep -Eq "and [1-9][0-9]* are unproven|[1-9][0-9]* unproven|input ports differ" "$G/last.log"; }
+# Own work dir and fail log, so a concurrent `make equiv` and the user's .equiv-fail.log are
+# left alone.
+run_equiv() { GATE="$G/gate" EQUIV_WORK="$G/work" EQUIV_FAIL_LOG="$G/fail.log" \
+                bash scripts/equiv.sh "$REF" > "$G/last.log" 2>&1; }
+# A real rejection: equiv_status's final count of unproven points ("... and N are unproven",
+# N > 0), or a changed set of free inputs. Anything else (a yosys error, a prep failure, an
+# unmatched register) is a broken run, not a rejection. (Not "N unproven" alone: equiv_simple
+# logs "Found N unproven $equiv cells" on every run before proving anything.)
+rejected() { grep -Eq "and [1-9][0-9]* are unproven|input ports differ" "$G/last.log"; }
 
 fail=0
 cp "$G"/pristine/*.sv "$G/gate/"

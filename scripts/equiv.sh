@@ -28,13 +28,15 @@
 # machines by design and are checked by the KAT / riscv-tests / programs instead.
 #
 # Usage: scripts/equiv.sh [git-ref]      env: GATE=<rtl dir>  BBOX="<modules>"  NOMATCH  KEEP=1
+#        EQUIV_WORK=<dir> (default .synth_eq)  EQUIV_FAIL_LOG=<file> (default .equiv-fail.log)
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 REF="${1:-HEAD}"
 YOSYS="$(command -v yowasp-yosys || command -v yosys || true)"
 [ -n "$YOSYS" ] || { echo "yosys not found (pip install yowasp-yosys)"; exit 2; }
-W=".synth_eq"   # under the repo: the yowasp sandbox only sees the cwd
+W="${EQUIV_WORK:-.synth_eq}"   # under the repo: the yowasp sandbox only sees the cwd
+FAILLOG="${EQUIV_FAIL_LOG:-.equiv-fail.log}"
 rm -rf "$W"; mkdir -p "$W/gold_src"
 [ -n "${KEEP:-}" ] || trap 'rm -rf "$W"' EXIT   # KEEP=1 keeps the work dir
 MODS="mie_pkg alu controller csr_unit mte_unit muldiv_unit pmp_unit qarma64 reg_file riscv_cpu"
@@ -116,7 +118,7 @@ if "$YOSYS" "$W/eq.ys" > "$W/eq.log" 2>&1 && regcheck; then
     echo "== EQUIVALENT =="
 else
     grep -E "Found [0-9]+ \\\$equiv|proven|unproven|ERROR" "$W/eq.log" | head -20 | sed 's/^/  /'
-    cp "$W/eq.log" .equiv-fail.log && echo "  full log: .equiv-fail.log"
+    cp "$W/eq.log" "$FAILLOG" && echo "  full log: $FAILLOG"
     echo "== NOT PROVEN EQUIVALENT =="
     exit 1
 fi
