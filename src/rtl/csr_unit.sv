@@ -3,7 +3,7 @@ module csr_unit
 (
     input  logic        clk,
     input  logic        reset,
-    input  logic        stall,      // pipeline frozen (PAC/AUT); trap state must not move
+    input  logic        stall,      // pipeline frozen (PAC/AUT or RV32M); trap state must not move
     input  logic [31:0] pc_current,
     input  logic [31:0] pc_plus4,   // for gxf_ret's genter save (a call gate returns past itself, unlike a trap)
     input  logic [4:0]  trap_cause,
@@ -190,9 +190,9 @@ module csr_unit
     //   1. exception: guarded (G & ~GT) / nested guarded (G & GT) / normal (G = 0)
     //   2. mret   3. genter   4. gexit (G)   5. gret (GT)
     //   6. async MTE fault latch   7. software CSR write (csr_req)
-    // B1: no architectural trap/CSR state may move while the pipeline is stalled (PAC/AUT);
-    // the frozen instruction has not retired, so a fault coincident with a PAC stall waits
-    // for the stall to clear.
+    // B1: no architectural trap/CSR state may move while the pipeline is stalled (PAC/AUT or
+    // RV32M): the frozen instruction has not retired, so a fault coincident with a stall
+    // waits for the stall to clear.
     // A software write (step 7) never commits alongside a trap or a redirect, yet the late
     // trap_taken stays out of every CSR register's write path (perf C1): ~ret_taken is
     // early, and exc_valid is applied last.
@@ -242,8 +242,9 @@ module csr_unit
     assign en_sprr        = (csr_go & (csr_addr == CSR_SPRR) & ~sprr[30]) & ~exc_valid; // write-once, like ktrr_lock
     assign en_mte_ctrl    = (csr_go & (csr_addr == CSR_MTE_CTRL)) & ~exc_valid;
     assign en_mte_seed    = (csr_go & (csr_addr == CSR_MTE_SEED)) & ~exc_valid;
-    // The LFSR reseed pulse: same as the old csr_req & ~trap_taken & addr, with ~ret_taken early
-    // and exc_valid last (no ~tag_async_set or ~stall: kept bit-exact with the old pulse).
+    // The LFSR reseed pulse: csr_req & ~trap_taken & addr as before, with ~ret_taken early and
+    // exc_valid last. csr_req already carries ~stall; unlike en_mte_seed it has no
+    // ~tag_async_set term, which keeps it bit-exact with the old pulse.
     assign mte_seed_we    = (csr_req & ~ret_taken & (csr_addr == CSR_MTE_SEED)) & ~exc_valid;
     // Frozen once gxf_protect is set: not even guarded code can move the call gate or the
     // guarded trap vector after commit.
@@ -459,7 +460,7 @@ module csr_unit
     assert property (@(posedge clk) disable iff (reset)
         $fell(G) |-> ($past(is_gexit) || $past(is_mret) || $past(exc_valid)));
 
-    // B1: a PAC/AUT stall must not move any architectural trap state -- the frozen
+    // B1: a PAC/AUT or RV32M stall must not move any architectural trap state -- the frozen
     // instruction has not retired, so committing a trap mid-stall corrupts saved state.
     // (Legit AUT-fail traps fire on the qarma_valid cycle, where stall is already 0.)
     assert property (@(posedge clk) disable iff (reset)

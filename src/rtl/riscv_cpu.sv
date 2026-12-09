@@ -625,6 +625,9 @@ module riscv_cpu
         (~hi5 & f_smis) |-> (exc_valid && trap_cause_merged == CAUSE_STORE_MISALIGN));
     assert property (@(posedge clk) disable iff (reset)
         (~hi6 & f_ktrr) |-> (exc_valid && trap_cause_merged == CAUSE_KTRR));
+    // The PMP 26-vs-5/7 choice is checked against perm_overlay, the selected-entry derivation,
+    // on purpose: the logic uses pmp_unit's per-entry load_overlay/store_overlay (perf C13), so
+    // these two asserts compare two independent derivations.
     assert property (@(posedge clk) disable iff (reset)
         (~hi7 & f_pload) |-> (exc_valid &&
             trap_cause_merged == (perm_overlay ? CAUSE_PERM : CAUSE_LOAD)));
