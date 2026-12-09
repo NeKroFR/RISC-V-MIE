@@ -50,6 +50,7 @@ module riscv_cpu
     // APRR
     logic [31:0] aprr;
     logic        perm_overlay;
+    logic        pmp_data_fault, load_overlay, store_overlay;
 
     // SPRR
     logic [31:0] sprr;
@@ -248,7 +249,10 @@ module riscv_cpu
         .pmp_instr_fault(pmp_instr_fault),
         .pmp_load_fault(pmp_load_fault),
         .pmp_store_fault(pmp_store_fault),
-        .perm_overlay(perm_overlay)
+        .perm_overlay(perm_overlay),
+        .pmp_data_fault(pmp_data_fault),
+        .load_overlay(load_overlay),
+        .store_overlay(store_overlay)
     );
 
     // KTRR fault: stores to a locked KTRR range (cause 24; priority resolved in fault merge).
@@ -341,23 +345,32 @@ module riscv_cpu
     assign s_pload  = f_pload  & ~hi7;
     assign s_pstore = f_pstore & ~hi8;
     assign s_mte    = f_mte    & ~hi9;
-    assign exc_valid = hi9 | f_mte;
+    // exc_valid as a flat OR with the late data-side tiers entering last (perf C11): the
+    // early tiers and the KTRR/MTE checks first, the PMP fault (built directly as load|store
+    // in pmp_unit) at the final gate. Same function as hi9 | f_mte.
+    logic exc_early;
+    assign exc_early = hi4 | f_lmis | f_smis;
+    assign exc_valid = (exc_early | f_ktrr | f_mte) | pmp_data_fault;
 
     logic [4:0] ctrl_cause, pload_cause, pstore_cause;
     assign ctrl_cause   = (|trap_cause) ? {1'b0, trap_cause} : CAUSE_ILLEGAL;
-    assign pload_cause  = perm_overlay ? CAUSE_PERM : CAUSE_LOAD;
-    assign pstore_cause = perm_overlay ? CAUSE_PERM : CAUSE_STORE;
-    // No fault => 0 (each term is 0 when its select is 0).
-    assign trap_cause_merged = ({5{s_ifetch}} & CAUSE_IFETCH)
-                             | ({5{s_imis}}   & CAUSE_INSTR_MISALIGN)
-                             | ({5{s_ctrl}}   & ctrl_cause)
-                             | ({5{s_pac}}    & CAUSE_PAC)
-                             | ({5{s_lmis}}   & CAUSE_LOAD_MISALIGN)
-                             | ({5{s_smis}}   & CAUSE_STORE_MISALIGN)
-                             | ({5{s_ktrr}}   & CAUSE_KTRR)
-                             | ({5{s_pload}}  & pload_cause)
-                             | ({5{s_pstore}} & pstore_cause)
-                             | ({5{s_mte}}    & CAUSE_MTE);
+    assign pload_cause  = load_overlay  ? CAUSE_PERM : CAUSE_LOAD;    // perf C13: per-entry
+    assign pstore_cause = store_overlay ? CAUSE_PERM : CAUSE_STORE;   // overlay bits from pmp
+    // Cause, split at the early/late boundary (perf C13): tiers 1-6 (fetch, misalign, decode,
+    // PAC) settle early, so their one-hot AND-OR is ready long before the data-side checks;
+    // the four late tiers (KTRR, PMP load, PMP store, MTE) pick their cause through a short
+    // mux tree with the late fault bits as selects, and hi6 (early) chooses between the two.
+    // Same function as the flat AND-OR over all ten s_k: no fault => 0.
+    logic [4:0] early_cause, late_cause;
+    assign early_cause = ({5{s_ifetch}} & CAUSE_IFETCH)
+                       | ({5{s_imis}}   & CAUSE_INSTR_MISALIGN)
+                       | ({5{s_ctrl}}   & ctrl_cause)
+                       | ({5{s_pac}}    & CAUSE_PAC)
+                       | ({5{s_lmis}}   & CAUSE_LOAD_MISALIGN)
+                       | ({5{s_smis}}   & CAUSE_STORE_MISALIGN);
+    assign late_cause  = (f_ktrr | f_pload) ? (f_ktrr ? CAUSE_KTRR : pload_cause)
+                                            : (f_pstore ? pstore_cause : (f_mte ? CAUSE_MTE : 5'd0));
+    assign trap_cause_merged = hi6 ? early_cause : late_cause;
 
     // mtval: misaligned target for instr-misalign; faulting (effective) address for
     // data-address / PMP / KTRR / APRR / EMTE; the auth-failing pointer for PAC; 0 for the
@@ -425,7 +438,7 @@ module riscv_cpu
 
     // Gate register writes during traps and stalls
     logic reg_write_gated;
-    assign reg_write_gated = reg_write & ~trap_taken & ~stall;
+    assign reg_write_gated = (reg_write & ~ret_taken & ~stall) & ~exc_valid;   // late term last (C11)
 
     reg_file register_file_inst (
         .clk(clk),
@@ -499,35 +512,44 @@ module riscv_cpu
         endcase
     end
 
-    // Sub-word store alignment + byte enables
+    // Sub-word store alignment + byte enables. The commit gate (no trap, no stall) is applied
+    // last, with the late exc_valid as the final AND (perf C11); same function as gating the
+    // whole block on is_store && !trap_taken && !stall.
+    logic [3:0]  be_raw;
+    logic [31:0] sd_raw;
+    logic        store_commit;
     always_comb begin
-        mem_be = 4'b0000;
-        store_data = 32'b0;
-        if(is_store && !trap_taken && !stall) begin
+        be_raw = 4'b0000;
+        sd_raw = 32'b0;
+        if(is_store) begin
             case(instr[14:12])
                 3'b000: begin // sb
                     case(mem_addr[1:0])
-                        2'b00: begin mem_be = 4'b0001; store_data[7:0]   = rd2[7:0]; end
-                        2'b01: begin mem_be = 4'b0010; store_data[15:8]  = rd2[7:0]; end
-                        2'b10: begin mem_be = 4'b0100; store_data[23:16] = rd2[7:0]; end
-                        2'b11: begin mem_be = 4'b1000; store_data[31:24] = rd2[7:0]; end
+                        2'b00: begin be_raw = 4'b0001; sd_raw[7:0]   = rd2[7:0]; end
+                        2'b01: begin be_raw = 4'b0010; sd_raw[15:8]  = rd2[7:0]; end
+                        2'b10: begin be_raw = 4'b0100; sd_raw[23:16] = rd2[7:0]; end
+                        2'b11: begin be_raw = 4'b1000; sd_raw[31:24] = rd2[7:0]; end
                     endcase
                 end
                 3'b001: begin // sh
                     case(mem_addr[1:0])
-                        2'b00: begin mem_be = 4'b0011; store_data[15:0]  = rd2[15:0]; end
-                        2'b10: begin mem_be = 4'b1100; store_data[31:16] = rd2[15:0]; end
+                        2'b00: begin be_raw = 4'b0011; sd_raw[15:0]  = rd2[15:0]; end
+                        2'b10: begin be_raw = 4'b1100; sd_raw[31:16] = rd2[15:0]; end
                         default: ;
                     endcase
                 end
                 3'b010: begin // sw
-                    mem_be = 4'b1111;
-                    store_data = rd2;
+                    be_raw = 4'b1111;
+                    sd_raw = rd2;
                 end
                 default: ;
             endcase
         end
     end
+
+    assign store_commit = (~ret_taken & ~stall) & ~exc_valid;   // == ~trap_taken & ~stall
+    assign mem_be       = be_raw & {4{store_commit}};
+    assign store_data   = sd_raw & {32{store_commit}};
 
     assign mem_wdata = store_data;
 

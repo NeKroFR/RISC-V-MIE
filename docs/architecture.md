@@ -64,8 +64,9 @@ adders, structure-preserving `abc -fast`; relative, not ns). See `devdocs/perf/`
 | Whole core, security tied off | 38 (54 at baseline; 52 after C1/C2, 45 after C6, 38 after C7) |
 | Data address ready (`mem_addr`) | 19 (33 before C5) |
 
-Path: `instr` → regfile → dedicated address adder (perf C5) → `mem_addr` → PMP match → one-hot first-match →
-AND-OR of per-entry denials (SPRR/APRR pre-applied per entry, perf C2) → load/store fault
+Path: `instr` → regfile → dedicated address adder (perf C5) → `mem_addr` → PMP match →
+first-match mux tree over per-entry denials (SPRR/APRR pre-applied per entry, perf C2; mux
+tree perf C11) → load/store fault
 (MTE tag compare in parallel) → fault merge →
 `exc_valid` → `pc_next` / CSR trap state / `mtval`. The fault merge is a flat one-hot
 priority encoder (`s_k = f_k & ~hi_{k-1}`, AND-OR cause select; `trap_val` from the four
