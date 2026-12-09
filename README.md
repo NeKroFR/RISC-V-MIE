@@ -6,7 +6,9 @@ This repository implements **Apple's Memory Integrity Enforcement** on a custom 
 
 ## CPU
 
-Custom RV32IM core simulated via Verilator. Stall-capable datapath for multi-cycle operations.
+Custom RV32IM core simulated via Verilator. One instruction per cycle; PAC (7 cycles) and MUL/DIV (6 / 10 cycles) stall the core, always for the same number of cycles.
+
+![Overview](docs/img/overview.svg)
 
 | Feature | Details |
 | ------- | ------- |
@@ -17,7 +19,18 @@ Custom RV32IM core simulated via Verilator. Stall-capable datapath for multi-cyc
 | **Memory** | 64 KiB IMEM + 64 KiB DMEM (Harvard) |
 | **I/O** | UART (TX/RX via DPI-C) |
 
-See [docs/architecture.md](docs/architecture.md) for the full architecture documentation.
+See [docs/architecture.md](docs/architecture.md) for the full architecture documentation (diagrams for every feature).
+
+## Quick start
+
+Needs Verilator and a `riscv64-unknown-elf` toolchain.
+
+```sh
+make                                   # build + run programs/hello_world
+make PROGRAM=programs/pmp_test         # run another program
+make test                              # QARMA test vectors, riscv-tests, every program
+make help                              # everything else (bench, synth, equiv, diagrams)
+```
 
 ## Security Features
 
