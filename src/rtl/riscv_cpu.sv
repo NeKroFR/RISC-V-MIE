@@ -8,7 +8,11 @@ module riscv_cpu
     output logic [31:0] mem_addr,
     output logic [31:0] mem_wdata,
     input logic [31:0] mem_rdata,
-    output logic [3:0] mem_be
+    output logic [3:0] mem_be,
+    // A load commits this cycle: no trap, no redirect, no stall. For read side effects in the
+    // memory system (UART RX consume): a refused load (PMP/KTRR/MTE/misaligned/...) must
+    // not have one.
+    output logic       mem_re
 );
     logic [31:0] pc_next, pc_plus4, pc_target;
     logic [31:0] rd1, rd2, imm_ext, src_b, alu_result;
@@ -549,6 +553,7 @@ module riscv_cpu
 
     assign store_commit = (~ret_taken & ~stall) & ~exc_valid;   // == ~trap_taken & ~stall
     assign mem_be       = be_raw & {4{store_commit}};
+    assign mem_re       = is_load & store_commit;                // same commit gate as stores
     assign store_data   = sd_raw & {32{store_commit}};
 
     assign mem_wdata = store_data;

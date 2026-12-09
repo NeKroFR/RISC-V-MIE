@@ -15,6 +15,7 @@ module Top #(
 
     logic [31:0] pc, instr, mem_addr, mem_wdata, mem_rdata;
     logic [3:0]  mem_be;
+    logic        mem_re;
 
     // UART Internal State
     logic [7:0] rx_buffer;
@@ -89,9 +90,10 @@ module Top #(
                 end
             end
 
-            // Clear RX flag when CPU reads the data register
-            // If instr == load and mem_addr == UART_ADDR
-            if (instr[6:0] == 7'b0000011 && mem_addr == UART_ADDR) begin
+            // Clear RX flag when a load of the data register COMMITS. mem_re is the core's
+            // load-commit strobe: a load the core refuses (PMP/KTRR/MTE fault, misaligned, ...)
+            // must not consume the byte. (Before: any load opcode at UART_ADDR cleared it.)
+            if (mem_re && mem_addr == UART_ADDR) begin
                 rx_ready <= 1'b0;
             end
         end
@@ -106,6 +108,7 @@ module Top #(
         .mem_addr(mem_addr),
         .mem_wdata(mem_wdata),
         .mem_rdata(mem_rdata),
-        .mem_be(mem_be)
+        .mem_be(mem_be),
+        .mem_re(mem_re)
     );
 endmodule

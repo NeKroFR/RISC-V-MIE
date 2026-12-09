@@ -66,8 +66,10 @@ for dir in "$ROOT"/programs/*/; do
         printf "  %-20s FAIL (build)\n" "$name"; fail=$((fail+1)); failed_list="$failed_list $name"; continue
     fi
     cp "$dir/imem.hex" "$dir/dmem.hex" "$SIM/" 2>/dev/null
+    # UART RX input: programs/<name>/stdin.txt if present, else none.
+    stdin=/dev/null; [ -f "$dir/stdin.txt" ] && stdin="$dir/stdin.txt"
 
-    out="$( cd "$SIM" && timeout "$TIMEOUT" ./obj_dir/VTop </dev/null 2>&1 )"
+    out="$( cd "$SIM" && timeout "$TIMEOUT" ./obj_dir/VTop <"$stdin" 2>&1 )"
     rc="$(printf '%s\n' "$out" | sed -n 's/.*return value \([0-9]\+\).*/\1/p' | head -1)"
 
     if [ -z "$rc" ]; then

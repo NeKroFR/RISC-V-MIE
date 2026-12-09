@@ -101,7 +101,10 @@ memory port), all within a gate or two of `exc_valid`.
 ### `Top.sv`
 Top-level. Connects CPU to memory and I/O. Loads `imem.hex` and `dmem.hex` at init.
 Handles UART TX/RX and the exit mechanism. IMEM supports both read and write paths
-(KTRR enforcement happens in the CPU, not here).
+(KTRR enforcement happens in the CPU, not here). The core tells the memory system when an
+access commits: `mem_be` is nonzero only for a committing store, and `mem_re` pulses only for a
+committing load (no trap, no redirect, no stall). Read side effects (UART RX consume) key off
+`mem_re`, so a refused load has none.
 
 ### `riscv_cpu.sv`
 CPU core. PC logic, immediate decoder, controller/ALU/regfile/CSR/PMP/QARMA/muldiv
@@ -215,7 +218,9 @@ and `Top.sv` are unaffected by MTE.
 ### UART
 
 - TX: Write a byte to `0x40000000`. Output via `$write`/`$fflush`.
-- RX: Poll LSR bit 0. When set, read byte from `0x40000000`. Reading clears the ready flag.
+- RX: Poll LSR bit 0. When set, read byte from `0x40000000`. A committing load of it (`mem_re`)
+  clears the ready flag; a load the core refuses (PMP/KTRR/MTE fault, misaligned, ...) does not,
+  so a denied U-mode read cannot steal input from M-mode (`programs/uart_rx_test`).
   Input comes from stdin via DPI-C `dpi_getchar()` (non-blocking, raw terminal mode).
 
 ## Privilege Modes
