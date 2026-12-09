@@ -583,8 +583,10 @@ unaffected. The guarded-exception CSRs `gxf_tvec`/`gxf_epc`/`gxf_cause`/`gxf_tva
 (write-ignored once `PROTECT=1`, for anyone, guarded code included, so neither vector can be
 redirected after commit); `gxf_ret` is now **hardware-only** (written by `genter`, read by
 `gexit`, no software write path), which closes the earlier `gxf_ret` redirect gap, and it is
-in the guarded-only set too, so after PROTECT plain M-mode can't even read it (the guarded call
-site's return PC and mode aren't leaked to the kernel; `gxf_test` [10]). `gxf_ctrl`
+in the guarded-only set too, so after PROTECT plain M-mode can't even read it (`gxf_test` [10]).
+That is defence in depth, not a confidentiality fix: `genter` is M-mode-only and can't nest, so
+`gxf_ret` only ever holds the kernel's own `genter` site (`PC+4`, mode M), which it already knows.
+The register simply has no use outside the guarded context. `gxf_ctrl`
 stays a plain M-mode CSR (only PROTECT/trap_in_guard are software-writable; `G`/`GT` are ro).
 
 ### Behavior

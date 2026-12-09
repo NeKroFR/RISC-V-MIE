@@ -144,7 +144,8 @@ whole pass from `01f8d93` to `daada16`:
   adder depth; use `make synth-top` (ks-fast and ks-bal) for decisions.
 - `make equiv` first ran with `-undef` (proofs vacuous, caught by mutation), then had the black-box
   bug above. Mutation-test any proof you rely on.
-- The `gxf_ret` gap is closed (2026-12-09, user-requested): it joined the guarded-only set.
+- The `gxf_ret` gap is closed (2026-12-09, user-requested): it joined the guarded-only set
+  (defence in depth; it only ever holds the kernel's own genter site, so nothing confidential).
 
 ## Remaining opportunities (ranked)
 
