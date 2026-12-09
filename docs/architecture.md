@@ -60,11 +60,11 @@ adders, structure-preserving `abc -fast`; relative, not ns). See `devdocs/perf/`
 
 | | levels |
 |---|---:|
-| Whole core, all features | **62** (82 at baseline; 69 after perf C1, 62 after C2) |
+| Whole core, all features | **49** (82 at baseline; 69 after perf C1, 62 after C2, 49 after C5) |
 | Whole core, security tied off | 45 (54 at baseline; 52 after C1/C2, 45 after C6) |
-| Data address ready (`mem_addr`) | 33 |
+| Data address ready (`mem_addr`) | 19 (33 before C5) |
 
-Path: `instr` → decode → regfile → ALU add → `mem_addr` → PMP match → one-hot first-match →
+Path: `instr` → regfile → dedicated address adder (perf C5) → `mem_addr` → PMP match → one-hot first-match →
 AND-OR of per-entry denials (SPRR/APRR pre-applied per entry, perf C2) → load/store fault
 (MTE tag compare in parallel) → fault merge →
 `exc_valid` → `pc_next` / CSR trap state / `mtval`. The fault merge is a flat one-hot
@@ -76,6 +76,14 @@ late PMP tiers are ~2 gates from its outputs, and `exc_valid` is the last select
 Branches resolve on a dedicated comparator (`rd1 == rd2`, signed and unsigned `<`) straight
 off the register file, not the ALU's SUB/SLT + zero flag (perf C6, proven equivalent): with
 security tied off, that ALU → zero → `taken` → `pc_next` chain was the longest path.
+
+Load/store/STG/LDG addresses come from a dedicated adder, `rs1 + imm` with the immediate
+picked by opcode bits alone, instead of the ALU (perf C5). It equals the ALU's add on every
+memory op (SVA, and `make equiv` on a `is_memop ? agu : alu_result` variant); on other
+instructions the address is a don't-care, since every consumer (PMP, KTRR, misalign, MTE,
+STG, `trap_val`'s data tier, the memory port) is gated by the op. With the address 14 levels
+earlier, the longest path is now the PAC AUT result (last QARMA step pair → compare → fault
+merge), with address → PMP → merge just behind it.
 
 ## Modules
 

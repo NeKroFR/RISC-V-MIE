@@ -175,12 +175,29 @@ module riscv_cpu
 
     assign is_load = (instr[6:0] == 7'b0000011);
 
-    // Effective data address: alu_result with the MTE pointer tag stripped when enabled.
+    // Dedicated address adder (perf C5): rs1 + the memory-op immediate, selected by opcode
+    // bits alone -- custom-1 MTE ops (instr[3]=1) use rs1 only, stores (instr[5]=1) the
+    // S-immediate, loads the I-immediate. Equal to the ALU's add on every memory op (asserted
+    // below), but skips the controller decode, the src_b mux and the ALU's result select, so
+    // the address -- and the PMP/KTRR/MTE checks and the fault merge behind it -- arrive
+    // sooner. On a non-memory instruction the value differs from alu_result, but nothing
+    // consumes it there: PMP/KTRR/misalign/MTE/STG checks, trap_val's data tier and the
+    // memory port are all gated by is_load/is_store/is_stg/is_ldg.
+    logic        is_memop;
+    logic [31:0] agu_imm, agu_addr;
+    assign is_memop = (instr[6:0] == 7'b0000011) | (instr[6:0] == 7'b0100011)
+                    | (instr[6:0] == 7'b0101011);
+    assign agu_imm  = instr[3] ? 32'b0
+                    : instr[5] ? {{20{instr[31]}}, instr[31:25], instr[11:7]}
+                    :            {{20{instr[31]}}, instr[31:20]};
+    assign agu_addr = rd1 + agu_imm;
+
+    // Effective data address: the AGU sum with the MTE pointer tag stripped when enabled.
     // Identity at reset (mte_ctrl=0), and no address in the fixed memory map sets [27:24].
     logic mte_en;
     logic [31:0] data_addr_eff;
     assign mte_en = mte_ctrl[0];
-    assign data_addr_eff = mte_en ? (alu_result & ~mie_pkg::MTE_TAG_MASK) : alu_result;
+    assign data_addr_eff = mte_en ? (agu_addr & ~mie_pkg::MTE_TAG_MASK) : agu_addr;
 
     // A2: STG recolors a granule -- like a store, it must have write permission to it (ARM
     // MTE requires write access for a tag store). Route STG through PMP's write check exactly
@@ -200,7 +217,7 @@ module riscv_cpu
         .seed(mte_seed_reg),
         .seed_we(mte_seed_we),
         .data_addr_eff(data_addr_eff),
-        .ptr_tag(alu_result[27:24]),
+        .ptr_tag(agu_addr[27:24]),
         .is_load(is_load),
         .is_store(is_store),
         .is_stg(is_stg),
@@ -550,6 +567,9 @@ module riscv_cpu
     // MTE strip invariant: no tag nibble reaches PMP/KTRR/mem_addr when MTE is enabled.
     assert property (@(posedge clk) disable iff (reset)
         mte_en |-> (data_addr_eff[27:24] == 4'h0));
+    // C5: the dedicated address adder equals the ALU's address add on every memory op.
+    assert property (@(posedge clk) disable iff (reset)
+        is_memop |-> (agu_addr == alu_result));
     // genter's redirect actually lands.
     assert property (@(posedge clk) disable iff (reset)
         is_genter |=> (pc == $past(trap_pc)));
