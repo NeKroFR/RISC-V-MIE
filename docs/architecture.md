@@ -61,7 +61,7 @@ adders, structure-preserving `abc -fast`; relative, not ns). See `devdocs/perf/`
 | | levels |
 |---|---:|
 | Whole core, all features | **62** (82 at baseline; 69 after perf C1, 62 after C2) |
-| Whole core, security tied off | 52 |
+| Whole core, security tied off | 45 (54 at baseline; 52 after C1/C2, 45 after C6) |
 | Data address ready (`mem_addr`) | 33 |
 
 Path: `instr` → decode → regfile → ALU add → `mem_addr` → PMP match → one-hot first-match →
@@ -72,6 +72,10 @@ priority encoder (`s_k = f_k & ~hi_{k-1}`, AND-OR cause and `trap_val` selects),
 late PMP tiers are ~2 gates from its outputs, and `exc_valid` is the last select into
 `pc_next` and the CSR file (perf C1, proven equivalent to the old if/else ladder by
 `make equiv`).
+
+Branches resolve on a dedicated comparator (`rd1 == rd2`, signed and unsigned `<`) straight
+off the register file, not the ALU's SUB/SLT + zero flag (perf C6, proven equivalent): with
+security tied off, that ALU → zero → `taken` → `pc_next` chain was the longest path.
 
 ## Modules
 

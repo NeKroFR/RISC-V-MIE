@@ -13,7 +13,7 @@ module riscv_cpu
     logic [31:0] pc_next, pc_plus4, pc_target;
     logic [31:0] rd1, rd2, imm_ext, src_b, alu_result;
     logic [4:0] alu_ctrl;
-    logic reg_write, alu_src, zero, branch, jump, jalr, is_store;
+    logic reg_write, alu_src, branch, jump, jalr, is_store;
     logic [3:0] result_src;
     logic taken;
     logic [31:0] result;
@@ -448,8 +448,7 @@ module riscv_cpu
         .src_a(rd1),
         .src_b(src_b),
         .alu_ctrl(alu_ctrl),
-        .alu_result(alu_result),
-        .zero(zero)
+        .alu_result(alu_result)
     );
 
     assign mem_addr = data_addr_eff;
@@ -511,15 +510,21 @@ module riscv_cpu
 
     assign mem_wdata = store_data;
 
-    // Branch resolution
+    // Branch resolution: a dedicated comparator straight off the register file (perf C6), so
+    // the branch decision -> pc_next no longer waits for the ALU's op decode, src_b mux and
+    // result mux plus a 32-bit zero detect. Same outcome as the old SUB/SLT/SLTU + zero flag.
+    logic br_eq, br_lt, br_ltu;
+    assign br_eq  = (rd1 == rd2);
+    assign br_lt  = ($signed(rd1) < $signed(rd2));
+    assign br_ltu = (rd1 < rd2);
     always_comb begin
         case(instr[14:12])
-            3'b000: taken = branch & zero;   // beq
-            3'b001: taken = branch & ~zero;  // bne
-            3'b100: taken = branch & ~zero;  // blt
-            3'b101: taken = branch & zero;   // bge
-            3'b110: taken = branch & ~zero;  // bltu
-            3'b111: taken = branch & zero;   // bgeu
+            3'b000: taken = branch &  br_eq;   // beq
+            3'b001: taken = branch & ~br_eq;   // bne
+            3'b100: taken = branch &  br_lt;   // blt
+            3'b101: taken = branch & ~br_lt;   // bge
+            3'b110: taken = branch &  br_ltu;  // bltu
+            3'b111: taken = branch & ~br_ltu;  // bgeu
             default: taken = 0;
         endcase
     end

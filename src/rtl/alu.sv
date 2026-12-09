@@ -2,8 +2,7 @@ module alu (
     input logic [31:0] src_a,
     input logic [31:0] src_b,
     input logic [4:0] alu_ctrl,
-    output logic [31:0] alu_result,
-    output logic zero
+    output logic [31:0] alu_result
 );
     // Base RV32I only. RV32M (MUL/DIV) is iterative in muldiv_unit.sv on the stall path,
     // not combinational here (B3: the combinational multiply/divide was the critical path).
@@ -21,6 +20,5 @@ module alu (
             5'b01001: alu_result = (src_a < src_b) ? 32'd1 : 32'd0;                     // SLTU
             default:  alu_result = 32'h0;
         endcase
-        zero = (alu_result == 32'h0);
     end
 endmodule
