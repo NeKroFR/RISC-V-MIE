@@ -5,10 +5,13 @@
 // gate levels vs the security stack's ~27-49). This moves it onto the existing pipeline
 // stall, the same way QARMA-64 already does for PAC: a `start` pulse latches the operands,
 // `busy` freezes the pipeline, and `valid` pulses for one cycle when the result is ready.
-// 32 shift-add / restoring-division steps, run TWO per cycle (perf C4: radix-4 by chaining
-// the radix-2 step), so 16 iterations: 18 cycles per M-op including the latch and result
-// cycles (was 34). Latency is the same for every operand value, including div-by-zero and
-// overflow -- no early termination, so no operand-dependent timing side channel.
+// Divide: 32 restoring-division steps, two per cycle (perf C4: one radix-4 step with parallel
+// 1x/2x/3x trial subtracts), 16 iterations: 18 cycles including the latch and result cycles.
+// Multiply: 32 shift-add steps with the high half kept in CARRY-SAVE form (perf C10), so a
+// step is one 3:2 compressor with no carry propagation; 8 steps per cycle, 4 iterations:
+// 6 cycles. The one real add (hi = sum + carry) happens once, in the result cycle.
+// Latency depends only on the opcode (public), never on operand values -- including
+// div-by-zero and overflow: no early termination, so no operand-dependent timing channel.
 //
 // funct3 op map: 000 MUL, 001 MULH, 010 MULHSU, 011 MULHU,
 //                100 DIV, 101 DIVU, 110 REM,    111 REMU.
@@ -24,7 +27,9 @@ module muldiv_unit (
     output logic        busy
 );
 
-    localparam int ITER = 16;   // iterations of two radix-2 steps each (32 steps total)
+    localparam int DIV_ITER  = 16;  // radix-4 division iterations (2 quotient bits each)
+    localparam int MUL_STEPS = 8;   // carry-save multiply steps per iteration
+    localparam int MUL_ITER  = 32 / MUL_STEPS;
 
     // --- Operand analysis (combinational, valid on the start cycle) -------------------
     logic is_div, signed_div;
@@ -63,10 +68,9 @@ module muldiv_unit (
     logic        is_div_r, hi_r, op1_r, prod_neg_r, neg_q_r, neg_r_r, special_r;
     logic [31:0] special_val_r;
 
-    // Multiply: classic {hi, lo} product register. lo starts as the multiplier and shifts
-    // right as product bits arrive; only the high half is ever added to, so each step is a
-    // 33-bit add, not a 64-bit one (perf C4).
-    logic [31:0] prod_hi, prod_lo, mcand;
+    // Multiply: {hi, lo} product register with hi in carry-save form (hi = hi_s + hi_c). lo
+    // starts as the multiplier and shifts right as product bits arrive at its top.
+    logic [31:0] hi_s, hi_c, prod_lo, mcand;
     logic [31:0] quot, divisor_r; // divide: quotient / divisor magnitude
     logic [33:0] divisor3_r;      // divide: 3 * divisor magnitude, for the radix-4 digit select
     logic [31:0] rem;           // divide: partial remainder
@@ -91,21 +95,33 @@ module muldiv_unit (
         else              div_step4 = {r4[31:0], q[29:0], 2'd0};
     endfunction
 
-    // One shift-add multiply step: add the multiplicand into the high half if the current
-    // multiplier bit (lo[0]) is set, then shift {carry, hi, lo} right by one. Returns {hi', lo'}.
-    function automatic [63:0] mul_step(input [31:0] hi, input [31:0] lo, input [31:0] mc);
-        logic [32:0] sum;
-        sum      = {1'b0, hi} + (lo[0] ? {1'b0, mc} : 33'b0);
-        mul_step = {sum[32:1], sum[0], lo[31:1]};
+    // One carry-save shift-add multiply step. pp = the multiplicand if the current multiplier
+    // bit (lo[0]) is set; a 3:2 compressor gives s2 + 2*c2 = s + c + pp exactly. Bit 0 of the
+    // window is then final -- s2[0] (c2 only has weight >= 2) -- so it shifts into the top of
+    // lo, and the window moves right by one: s' = s2 >> 1, c' = c2. Invariant: s + c is the
+    // true high half (< 2^32, so neither word overflows). Returns {s', c', lo'}.
+    function automatic [95:0] mul_csa_step(input [31:0] s, input [31:0] c, input [31:0] lo,
+                                           input [31:0] mc);
+        logic [31:0] pp, s2, c2;
+        pp = lo[0] ? mc : 32'b0;
+        s2 = s ^ c ^ pp;
+        c2 = (s & c) | (s & pp) | (c & pp);
+        mul_csa_step = {1'b0, s2[31:1], c2, s2[0], lo[31:1]};
     endfunction
 
-    // Two quotient / product bits per cycle: the multiply chains two radix-2 steps (their
-    // carry chains overlap), the divide takes one radix-4 step.
-    logic [63:0]  div_2;
-    logic [63:0]  mul_1, mul_2;
+    // Per cycle: one radix-4 divide step, or MUL_STEPS chained carry-save multiply steps
+    // (each only 3:2-compressor deep, since no carry propagates).
+    logic [63:0] div_2;
+    logic [95:0] mul_n;
     assign div_2 = div_step4(rem, quot, divisor_r, divisor3_r);
-    assign mul_1 = mul_step(prod_hi, prod_lo, mcand);
-    assign mul_2 = mul_step(mul_1[63:32], mul_1[31:0], mcand);
+    always_comb begin
+        mul_n = {hi_s, hi_c, prod_lo};
+        for (int k = 0; k < MUL_STEPS; k++)
+            mul_n = mul_csa_step(mul_n[95:64], mul_n[63:32], mul_n[31:0], mcand);
+    end
+
+    logic [5:0] last_iter;   // the iteration count for the latched op (opcode-only)
+    assign last_iter = is_div_r ? DIV_ITER[5:0] : MUL_ITER[5:0];
 
     always_ff @(posedge clk) begin
         if (reset) begin
@@ -122,7 +138,8 @@ module muldiv_unit (
             neg_r_r       <= a_neg_in;                // remainder takes the dividend's sign
             special_r     <= special;
             special_val_r <= special_val;
-            prod_hi       <= 32'b0;
+            hi_s          <= 32'b0;
+            hi_c          <= 32'b0;
             prod_lo       <= mag_b;                   // multiplier magnitude
             mcand         <= mag_a;
             rem           <= 32'b0;
@@ -130,7 +147,7 @@ module muldiv_unit (
             divisor_r     <= mag_b;
             divisor3_r    <= {2'b0, mag_b} + {1'b0, mag_b, 1'b0};
         end else if (running) begin
-            if (counter == ITER[5:0]) begin
+            if (counter == last_iter) begin
                 running <= 1'b0;
                 counter <= 6'd0;
             end else begin
@@ -139,8 +156,9 @@ module muldiv_unit (
                     rem  <= div_2[63:32];
                     quot <= div_2[31:0];
                 end else begin
-                    prod_hi <= mul_2[63:32];
-                    prod_lo <= mul_2[31:0];
+                    hi_s    <= mul_n[95:64];
+                    hi_c    <= mul_n[63:32];
+                    prod_lo <= mul_n[31:0];
                 end
             end
         end
@@ -148,7 +166,8 @@ module muldiv_unit (
 
     // --- Result (combinational on the valid cycle) -----------------------------------
     logic [63:0] prod_full;
-    logic [31:0] mul_res, q_signed, r_signed, div_res, normal;
+    logic [31:0] prod_hi, mul_res, q_signed, r_signed, div_res, normal;
+    assign prod_hi   = hi_s + hi_c;   // resolve the carry-save high half (the only real add)
     assign prod_full = prod_neg_r ? -{prod_hi, prod_lo} : {prod_hi, prod_lo};
     assign mul_res   = hi_r ? prod_full[63:32] : prod_full[31:0];
     assign q_signed  = neg_q_r ? -quot : quot;
@@ -156,7 +175,7 @@ module muldiv_unit (
     assign div_res   = op1_r ? r_signed : q_signed;
     assign normal    = is_div_r ? div_res : mul_res;
 
-    assign valid  = running & (counter == ITER[5:0]);
+    assign valid  = running & (counter == last_iter);
     assign busy   = running;
     assign result = valid ? (special_r ? special_val_r : normal) : 32'b0;
 
