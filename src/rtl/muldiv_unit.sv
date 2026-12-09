@@ -8,9 +8,11 @@
 // Divide: 32 restoring-division steps, four per cycle (perf C15: one radix-16 step with all 15
 // trial subtracts 1x..15x in parallel; C4 was radix-4), 8 iterations: 10 cycles including the
 // latch and result cycles.
-// Multiply: 32 shift-add steps with the high half kept in CARRY-SAVE form (perf C10), so a
-// step is one 3:2 compressor with no carry propagation; 8 steps per cycle, 4 iterations:
-// 6 cycles. The one real add (hi = sum + carry) happens once, in the result cycle.
+// Multiply: 3 cycles (perf C16; was 6). The start cycle latches the operand magnitudes; the
+// next forms all 32 partial products and reduces them with a Wallace tree of 3:2 compressors
+// (8 levels, no carry propagation) to two 64-bit words, latched in carry-save form; the result
+// cycle folds the sign in and does the one real 64-bit add. (Tree and add in one cycle came to
+// 50 levels against the core's 40.)
 // Latency depends only on the opcode (public), never on operand values -- including
 // div-by-zero and overflow: no early termination, so no operand-dependent timing channel.
 //
@@ -29,8 +31,7 @@ module muldiv_unit (
 );
 
     localparam int DIV_ITER  = 8;   // radix-16 division iterations (4 quotient bits each)
-    localparam int MUL_STEPS = 8;   // carry-save multiply steps per iteration
-    localparam int MUL_ITER  = 32 / MUL_STEPS;
+    localparam int MUL_ITER  = 1;   // multiply: one tree cycle, then the result cycle
 
     // --- Operand analysis (combinational, valid on the start cycle) -------------------
     logic is_div, signed_div;
@@ -69,9 +70,10 @@ module muldiv_unit (
     logic        is_div_r, hi_r, op1_r, prod_neg_r, neg_q_r, neg_r_r, special_r;
     logic [31:0] special_val_r;
 
-    // Multiply: {hi, lo} product register with hi in carry-save form (hi = hi_s + hi_c). lo
-    // starts as the multiplier and shifts right as product bits arrive at its top.
-    logic [31:0] hi_s, hi_c, prod_lo, mcand;
+    // Multiply: the operand magnitudes, latched at start (sign fixed up at the end), and the
+    // product in carry-save form (prod = ms + mc mod 2^64) after the tree cycle.
+    logic [31:0] mplier, mcand;
+    logic [63:0] ms, mc;
     logic [31:0] quot, divisor_r; // divide: quotient / divisor magnitude
     // divide: the odd multiples k * divisor (k = 3..15) for the radix-16 digit select, latched
     // at start; the even ones are shifts of these (2d = d<<1, 6d = 3d<<1, 12d = 3d<<2, ...).
@@ -143,28 +145,59 @@ module muldiv_unit (
         add3 = (x ^ y ^ z) + {mj[34:0], 1'b0};
     endfunction
 
-    // One carry-save shift-add multiply step. pp = the multiplicand if the current multiplier
-    // bit (lo[0]) is set; a 3:2 compressor gives s2 + 2*c2 = s + c + pp exactly. Bit 0 of the
-    // window is then final -- s2[0] (c2 only has weight >= 2) -- so it shifts into the top of
-    // lo, and the window moves right by one: s' = s2 >> 1, c' = c2. Invariant: s + c is the
-    // true high half (< 2^32, so neither word overflows). Returns {s', c', lo'}.
-    function automatic [95:0] mul_csa_step(input [31:0] s, input [31:0] c, input [31:0] lo,
-                                           input [31:0] mc);
-        logic [31:0] pp, s2, c2;
-        pp = lo[0] ? mc : 32'b0;
-        s2 = s ^ c ^ pp;
-        c2 = (s & c) | (s & pp) | (c & pp);
-        mul_csa_step = {1'b0, s2[31:1], c2, s2[0], lo[31:1]};
+    // --- Multiply: Wallace tree over the 32 partial products -------------------------
+    // pp[k] = mcand * mplier[k] * 2^k. Each level groups the operands in threes and replaces
+    // every group with a 3:2 compressor's sum and (shifted) carry, which keeps the total
+    // exactly (mod 2^64, and the product is < 2^64): 32 -> 22 -> 15 -> 10 -> 7 -> 5 -> 4 -> 3 -> 2.
+    // All levels live in one flat vector (older yosys can't parse packed 2-D arrays); level l
+    // starts at operand index tree_off(l).
+    localparam int NPP = 32, NLVL = 8;
+    function automatic int tree_n(input int l);     // operands at level l
+        int n;
+        n = NPP;
+        for (int i = 0; i < l; i++) n = (n / 3) * 2 + (n % 3);
+        tree_n = n;
     endfunction
+    function automatic int tree_off(input int l);   // first operand index of level l
+        int n, o;
+        n = NPP; o = 0;
+        for (int i = 0; i < l; i++) begin o = o + n; n = (n / 3) * 2 + (n % 3); end
+        tree_off = o;
+    endfunction
+    localparam int TREE_OPS = tree_off(NLVL) + 2;   // all levels, the final two words last
 
-    // Per cycle: one radix-16 divide step, or MUL_STEPS chained carry-save multiply steps
-    // (each only 3:2-compressor deep, since no carry propagates).
-    logic [95:0] mul_n;
-    always_comb begin
-        mul_n = {hi_s, hi_c, prod_lo};
-        for (int k = 0; k < MUL_STEPS; k++)
-            mul_n = mul_csa_step(mul_n[95:64], mul_n[63:32], mul_n[31:0], mcand);
-    end
+    logic [64*TREE_OPS-1:0] tv /*verilator split_var*/;  // split_var: levels only look loop-like
+    generate
+        for (genvar k = 0; k < NPP; k++) begin : g_pp
+            assign tv[64*k +: 64] = {32'b0, mcand & {32{mplier[k]}}} << k;
+        end
+        for (genvar l = 0; l < NLVL; l++) begin : g_lvl
+            localparam int N = tree_n(l), O = tree_off(l), O2 = tree_off(l + 1);
+            for (genvar g = 0; g < N / 3; g++) begin : g_csa
+                wire [63:0] x = tv[64*(O + 3*g)     +: 64];
+                wire [63:0] y = tv[64*(O + 3*g + 1) +: 64];
+                wire [63:0] z = tv[64*(O + 3*g + 2) +: 64];
+                assign tv[64*(O2 + 2*g)     +: 64] = x ^ y ^ z;
+                assign tv[64*(O2 + 2*g + 1) +: 64] = ((x & y) | (x & z) | (y & z)) << 1;
+            end
+            for (genvar j = 0; j < N % 3; j++) begin : g_pass
+                assign tv[64*(O2 + 2*(N/3) + j) +: 64] = tv[64*(O + 3*(N/3) + j) +: 64];
+            end
+        end
+    endgenerate
+    logic [63:0] tree_s, tree_c;
+    localparam int TREE_OUT = tree_off(NLVL);
+    assign tree_s = tv[64*TREE_OUT       +: 64];
+    assign tree_c = tv[64*(TREE_OUT + 1) +: 64];
+
+    // Result cycle. Sign: -(s + c) = ~s + ~c + 2 (mod 2^64), so the negate costs one XOR and
+    // one 3:2 compressor level, not a second carry chain after the add.
+    logic [63:0] ns, nc, two, fx, fy;
+    assign ns  = ms ^ {64{prod_neg_r}};
+    assign nc  = mc ^ {64{prod_neg_r}};
+    assign two = {62'b0, prod_neg_r, 1'b0};
+    assign fx  = ns ^ nc ^ two;
+    assign fy  = ((ns & nc) | (ns & two) | (nc & two)) << 1;
 
     logic [5:0] last_iter;   // the iteration count for the latched op (opcode-only)
     assign last_iter = is_div_r ? DIV_ITER[5:0] : MUL_ITER[5:0];
@@ -184,9 +217,7 @@ module muldiv_unit (
             neg_r_r       <= a_neg_in;                // remainder takes the dividend's sign
             special_r     <= special;
             special_val_r <= special_val;
-            hi_s          <= 32'b0;
-            hi_c          <= 32'b0;
-            prod_lo       <= mag_b;                   // multiplier magnitude
+            mplier        <= mag_b;                   // multiplier magnitude
             mcand         <= mag_a;
             rem           <= 32'b0;
             quot          <= mag_a;                   // dividend magnitude
@@ -207,10 +238,9 @@ module muldiv_unit (
                 if (is_div_r) begin
                     rem  <= div_rem_n;
                     quot <= {quot[27:0], div_digit};
-                end else begin
-                    hi_s    <= mul_n[95:64];
-                    hi_c    <= mul_n[63:32];
-                    prod_lo <= mul_n[31:0];
+                end else begin          // the multiply's one iteration: latch the tree
+                    ms <= tree_s;
+                    mc <= tree_c;
                 end
             end
         end
@@ -218,9 +248,8 @@ module muldiv_unit (
 
     // --- Result (combinational on the valid cycle) -----------------------------------
     logic [63:0] prod_full;
-    logic [31:0] prod_hi, mul_res, q_signed, r_signed, div_res, normal;
-    assign prod_hi   = hi_s + hi_c;   // resolve the carry-save high half (the only real add)
-    assign prod_full = prod_neg_r ? -{prod_hi, prod_lo} : {prod_hi, prod_lo};
+    logic [31:0] mul_res, q_signed, r_signed, div_res, normal;
+    assign prod_full = fx + fy;       // the one real add (sign already folded in)
     assign mul_res   = hi_r ? prod_full[63:32] : prod_full[31:0];
     assign q_signed  = neg_q_r ? -quot : quot;
     assign r_signed  = neg_r_r ? -rem  : rem;
@@ -237,9 +266,9 @@ module muldiv_unit (
 
     // SVA: constant time. A shadow counter, independent of counter/last_iter, measures each
     // operation from its start cycle to its valid cycle (inclusive). It must equal the
-    // documented per-opcode latency, MUL* 6 and DIV*/REM* 10, for every operand, so any early
+    // documented per-opcode latency, MUL* 3 and DIV*/REM* 10, for every operand, so any early
     // termination or operand-dependent path added later trips this, not just the tests.
-    localparam int LAT_MUL = 6, LAT_DIV = 10;
+    localparam int LAT_MUL = 3, LAT_DIV = 10;
     logic [5:0] lat_cycles;   // cycles since the start cycle (1 on the first busy cycle)
     logic       lat_div;      // op class from the opcode bits at start
     always_ff @(posedge clk) begin

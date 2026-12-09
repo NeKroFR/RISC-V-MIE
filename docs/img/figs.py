@@ -233,8 +233,8 @@ def timing():
     rows = [
         ("PAC / AUT", "7 cycles", ["W + 1", "2, 3", "4, 5", "6, 7", "8, 9", "10, 11", "12, 13 + W"],
          ["mux"] + ["tag"] * 5 + ["ok"]),
-        ("MUL*", "6 cycles", ["latch", "8 steps", "8 steps", "8 steps", "8 steps", "add"],
-         ["mux"] + ["rw"] * 4 + ["ok"]),
+        ("MUL*", "3 cycles", ["latch", "tree", "add"],
+         ["mux", "rw", "ok"]),
         ("DIV* / REM*", "10 cycles", ["latch"] + ["4 bits"] * 8 + ["fix sign"],
          ["mux"] + ["rw"] * 8 + ["ok"]),
     ]

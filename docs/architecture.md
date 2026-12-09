@@ -21,7 +21,7 @@ nothing commits and the core traps.
 | Extension | Instructions |
 |-----------|-------------|
 | RV32I | ADD, SUB, AND, OR, XOR, SLL, SRL, SRA, SLT, SLTU + immediate forms, LB/H/W/BU/HU, SB/H/W, BEQ/NE/LT/GE/LTU/GEU, JAL, JALR, LUI, AUIPC, ECALL, EBREAK, FENCE (no-op), MRET |
-| RV32M | MUL, MULH, MULHSU, MULHU (6 cycles), DIV, DIVU, REM, REMU (10 cycles) |
+| RV32M | MUL, MULH, MULHSU, MULHU (3 cycles), DIV, DIVU, REM, REMU (10 cycles) |
 | Zicsr | CSRRW, CSRRS, CSRRC, CSRRWI, CSRRSI, CSRRCI |
 | custom-0 (PAC) | PACIA, PACDA, AUTIA, AUTDA |
 | custom-1 (MTE) | IRG, STG, LDG |
@@ -439,8 +439,10 @@ Each unit latches its operands on `start`, then raises `valid` for one cycle and
 instruction retires. The latency depends only on the opcode, never on the operands, including
 divide by zero and overflow (no early exit). So there's no timing side channel.
 
-- **Multiply:** 8 shift-add steps per cycle. The upper half stays in carry-save form, so a step
-  is one 3:2 compressor with no carry chain. The one real add is in the last cycle.
+- **Multiply:** all 32 partial products at once. A Wallace tree of 3:2 compressors (8 levels,
+  no carry chain) squeezes them into two 64-bit words, which are latched. The next cycle folds
+  in the sign (`-(s + c) = ~s + ~c + 2`) and does the one real add. Tree and add together
+  didn't fit in one cycle (50 levels against the core's 40).
 - **Divide:** radix 16, one quotient digit (4 bits) per cycle. All 15 multiples of the divisor
   are compared in parallel and the largest that fits is subtracted. The odd multiples are
   computed once at the start.

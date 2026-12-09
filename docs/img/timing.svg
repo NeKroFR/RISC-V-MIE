@@ -32,22 +32,16 @@
 <text x="372.0" y="95.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" fill="#991b1b" text-anchor="middle">stall: PC and writes held</text>
 <text x="631.0" y="95.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#166534" text-anchor="middle">retire</text>
 <text x="20.0" y="133.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#0f172a" text-anchor="start">MUL*</text>
-<text x="20.0" y="149.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" fill="#475569" text-anchor="start">6 cycles</text>
+<text x="20.0" y="149.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" fill="#475569" text-anchor="start">3 cycles</text>
 <rect x="152.0" y="118.0" width="70.0" height="34.0" rx="3" fill="#fef3c7" stroke="#92400e" stroke-width="1.5"/>
 <text x="187.0" y="140.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#0f172a" text-anchor="middle">latch</text>
 <rect x="226.0" y="118.0" width="70.0" height="34.0" rx="3" fill="#dbeafe" stroke="#1e3a8a" stroke-width="1.5"/>
-<text x="261.0" y="140.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#0f172a" text-anchor="middle">8 steps</text>
-<rect x="300.0" y="118.0" width="70.0" height="34.0" rx="3" fill="#dbeafe" stroke="#1e3a8a" stroke-width="1.5"/>
-<text x="335.0" y="140.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#0f172a" text-anchor="middle">8 steps</text>
-<rect x="374.0" y="118.0" width="70.0" height="34.0" rx="3" fill="#dbeafe" stroke="#1e3a8a" stroke-width="1.5"/>
-<text x="409.0" y="140.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#0f172a" text-anchor="middle">8 steps</text>
-<rect x="448.0" y="118.0" width="70.0" height="34.0" rx="3" fill="#dbeafe" stroke="#1e3a8a" stroke-width="1.5"/>
-<text x="483.0" y="140.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#0f172a" text-anchor="middle">8 steps</text>
-<rect x="522.0" y="118.0" width="70.0" height="34.0" rx="3" fill="#dcfce7" stroke="#166534" stroke-width="1.5"/>
-<text x="557.0" y="140.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#0f172a" text-anchor="middle">add</text>
-<rect x="152" y="159" width="366" height="6" rx="3" fill="#fca5a5"/>
-<text x="335.0" y="179.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" fill="#991b1b" text-anchor="middle">stall: PC and writes held</text>
-<text x="557.0" y="179.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#166534" text-anchor="middle">retire</text>
+<text x="261.0" y="140.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#0f172a" text-anchor="middle">tree</text>
+<rect x="300.0" y="118.0" width="70.0" height="34.0" rx="3" fill="#dcfce7" stroke="#166534" stroke-width="1.5"/>
+<text x="335.0" y="140.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#0f172a" text-anchor="middle">add</text>
+<rect x="152" y="159" width="144" height="6" rx="3" fill="#fca5a5"/>
+<text x="224.0" y="179.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" fill="#991b1b" text-anchor="middle">stall: PC and writes held</text>
+<text x="335.0" y="179.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#166534" text-anchor="middle">retire</text>
 <text x="20.0" y="217.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#0f172a" text-anchor="start">DIV* / REM*</text>
 <text x="20.0" y="233.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" fill="#475569" text-anchor="start">10 cycles</text>
 <rect x="152.0" y="202.0" width="70.0" height="34.0" rx="3" fill="#fef3c7" stroke="#92400e" stroke-width="1.5"/>

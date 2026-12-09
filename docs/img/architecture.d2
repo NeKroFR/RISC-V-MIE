@@ -43,7 +43,7 @@ cpu: "RISC-V CPU" {
   imm_ext:     "Imm Ext"          { class: mux }
   controller:  "Controller"       { class: control }
   alu:         "ALU\nRV32I"       { class: datapath }
-  muldiv:      "Mul/Div\nMUL 6 / DIV 10 cyc" { class: datapath }
+  muldiv:      "Mul/Div\nMUL 3 / DIV 10 cyc" { class: datapath }
   reg_file:    "Reg File\n32x32"  { class: datapath }
   qarma:       "QARMA-64-5\n7 cyc" { class: crypto }
   agu:         "AGU\nrs1 + imm"     { class: datapath }
