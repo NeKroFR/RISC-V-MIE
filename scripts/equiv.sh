@@ -7,19 +7,27 @@
 # output port are the same function of the registers + inputs (`equiv_simple`, then
 # `equiv_induct` for anything left). Exit 0 iff all equivalence points are proven.
 #
-# Soundness notes. Every same-named wire is a cut point (a shared free variable), so a refactor
-# that relies on an invariant BETWEEN named signals can be reported "not equivalent" spuriously,
-# never the reverse. No `-undef`: a black box's outputs are undriven, and with -undef an X in
-# gold is a don't-care, which made almost every proof vacuous (caught by mutation testing).
-# Registers are matched by name; the script fails if a gold register has no gate match.
-# NOMATCH="wire ..." un-matches internal wires whose value legitimately changed on cycles where
-# nothing consumes it (equiv_make -blacklist). Sound: it only removes cut points; every
-# register and output is still a proof obligation, now proven through the wire's full cone.
+# Soundness notes.
+# - Black boxes (BBOX) are CUT out of each flattened netlist before matching
+#   (scripts/equiv_cut.py): a box's outputs become primary inputs named bb.<instance>.<port>,
+#   free variables shared by gold and gate (the names are identical by construction), and its
+#   inputs become primary outputs, i.e. proof obligations. The script fails unless gold and gate
+#   end up with exactly the same input ports. (Before 2026-12-09 the boxes were left in place
+#   and their outputs were NOT free in the proof: forcing MTE's fault to 0 or dropping rd1 from
+#   the address both "proved" equivalent. See devdocs/STATE.md.)
+# - Every same-named wire is a cut point (a shared free variable), so a refactor that relies on
+#   an invariant BETWEEN named signals can be reported "not equivalent" spuriously, never the
+#   reverse. NOMATCH="wire ..." un-matches internal wires whose value legitimately changed on
+#   cycles where nothing consumes it (equiv_make -blacklist): it only removes cut points; every
+#   register and output is still proven, through the wire's full cone.
+# - No `-undef`: with it an X in gold is a don't-care, which made proofs vacuous.
+# - Registers are matched by name; the script fails if a gold register has no gate match.
+# Mutation-test a proof you rely on (a deliberately wrong gate must be rejected).
 #
 # Not for changes that alter cycle timing (PAC/M-ext latency): those have different state
 # machines by design and are checked by the KAT / riscv-tests / programs instead.
 #
-# Usage: scripts/equiv.sh [git-ref]
+# Usage: scripts/equiv.sh [git-ref]      env: GATE=<rtl dir>  BBOX="<modules>"  NOMATCH  KEEP=1
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
@@ -33,40 +41,55 @@ MODS="mie_pkg alu controller csr_unit mte_unit muldiv_unit pmp_unit qarma64 reg_
 for m in $MODS; do git show "$REF:src/rtl/$m.sv" > "$W/gold_src/$m.sv" || exit 2; done
 python3 scripts/ys_pp.py "$W/gold" $(for m in $MODS; do printf '%s ' "$W/gold_src/$m.sv"; done)
 # Modules the refactors don't touch are black-boxed (their huge cones -- the 4096-entry tag RAM,
-# the QARMA rounds -- otherwise make the SAT calls crawl). Sound: equiv_make cuts at every
-# same-named wire, so a black box's inputs are proof obligations and its outputs are shared.
-# Clear BBOX (BBOX= scripts/equiv.sh) when one of these modules itself is refactored.
+# the QARMA rounds -- otherwise make the SAT calls crawl). Clear BBOX (BBOX= scripts/equiv.sh)
+# when one of these modules itself is refactored.
 BBOX="${BBOX-mte_unit qarma64 muldiv_unit reg_file}"
 GATE="${GATE:-src/rtl}"   # override to check a scratch copy
 python3 scripts/ys_pp.py "$W/gate" $(for m in $MODS; do printf "%s " "$GATE/$m.sv"; done)
 
-side() {   # $1 = gold|gate
-    printf 'read_verilog -sv %s\n' "$(for m in $MODS; do printf '%s ' "$W/$1/$m.sv"; done)"
-    cat <<EOF
-hierarchy -top riscv_cpu
-${BBOX:+blackbox $BBOX}
-proc; chformal -remove; flatten; memory_map; opt_clean
-rename riscv_cpu $1
-write_json $W/$1.json
-design -stash $1
-EOF
-}
-{
-    side gold; side gate
-    cat <<EOF
-design -copy-from gold -as gold gold
-design -copy-from gate -as gate gate
-equiv_make ${NOMATCH:+-blacklist $W/nomatch.txt} gold gate equiv
-hierarchy -top equiv
-opt_clean
-equiv_simple
-equiv_induct
-equiv_status -assert
-EOF
-} > "$W/eq.ys"
-[ -z "${NOMATCH:-}" ] || { printf '%s\n' $NOMATCH > "$W/nomatch.txt"; echo "  not matched by name: $NOMATCH"; }
-
 echo "== equivalence: working tree vs $REF (riscv_cpu, flattened) =="
+
+prep() {   # $1 = gold|gate
+    printf 'read_verilog -sv %s\n' "$(for m in $MODS; do printf '%s ' "$W/$1/$m.sv"; done)"
+    printf 'hierarchy -top riscv_cpu\n'
+    [ -z "$BBOX" ] || printf 'blackbox %s\n' "$BBOX"
+    printf 'proc; chformal -remove; flatten; memory_map; opt_clean\n'
+    printf 'write_json %s\n' "$W/$1_pre.json"
+}
+{ prep gold; printf 'design -reset\n'; prep gate; } > "$W/prep.ys"
+"$YOSYS" "$W/prep.ys" > "$W/prep.log" 2>&1 || { tail -20 "$W/prep.log"; echo "== prep failed"; exit 2; }
+for side in gold gate; do
+    python3 scripts/equiv_cut.py "$W/${side}_pre.json" "$W/$side.json" "$side" "$BBOX" || exit 2
+done
+
+# Gold and gate must expose the same inputs: an input only one side has is not shared, so the
+# proof would not treat it as the same free variable on both sides.
+python3 - "$W/gold.json" "$W/gate.json" <<'PY' || { echo "== NOT PROVEN EQUIVALENT =="; exit 1; }
+import json, sys
+def ins(p, top):
+    m = json.load(open(p))["modules"][top]
+    return {n for n, q in m["ports"].items() if q["direction"] == "input"}
+g, t = ins(sys.argv[1], "gold"), ins(sys.argv[2], "gate")
+if g != t:
+    print("  input ports differ between gold and gate:")
+    print("   only gold:", sorted(g - t), " only gate:", sorted(t - g))
+    sys.exit(1)
+print(f"  inputs: {len(g)} (incl. black-box outputs), identical on both sides")
+PY
+
+[ -z "${NOMATCH:-}" ] || { printf '%s\n' $NOMATCH > "$W/nomatch.txt"; echo "  not matched by name: $NOMATCH"; }
+{
+    printf 'read_json %s\ndesign -stash gold\n' "$W/gold.json"
+    printf 'read_json %s\ndesign -stash gate\n' "$W/gate.json"
+    printf 'design -copy-from gold -as gold gold\ndesign -copy-from gate -as gate gate\n'
+    if [ -n "${NOMATCH:-}" ]; then
+        printf 'equiv_make -blacklist %s gold gate equiv\n' "$W/nomatch.txt"
+    else
+        printf 'equiv_make gold gate equiv\n'
+    fi
+    printf 'hierarchy -top equiv\nopt_clean\nequiv_simple\nequiv_induct\nequiv_status -assert\n'
+} > "$W/eq.ys"
+
 # Registers are matched by NAME; a register renamed in the gate would silently go unchecked,
 # so every gold register must exist in the gate (checked after the run, from the netlists).
 regcheck() {
