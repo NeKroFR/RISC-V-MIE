@@ -183,4 +183,21 @@ module muldiv_unit (
     assert property (@(posedge clk) disable iff (reset) valid |-> busy);
     assert property (@(posedge clk) disable iff (reset) $rose(running) |-> $past(start));
 
+    // SVA: constant time. A shadow counter, independent of counter/last_iter, measures each
+    // operation from its start cycle to its valid cycle (inclusive). It must equal the
+    // documented per-opcode latency, MUL* 6 and DIV*/REM* 18, for every operand, so any early
+    // termination or operand-dependent path added later trips this, not just the tests.
+    localparam int LAT_MUL = 6, LAT_DIV = 18;
+    logic [5:0] lat_cycles;   // cycles since the start cycle (1 on the first busy cycle)
+    logic       lat_div;      // op class from the opcode bits at start
+    always_ff @(posedge clk) begin
+        if (reset)                 lat_cycles <= 6'd0;
+        else if (start & ~running) begin
+            lat_cycles <= 6'd1;
+            lat_div    <= op[2];
+        end else if (running)      lat_cycles <= lat_cycles + 6'd1;
+    end
+    assert property (@(posedge clk) disable iff (reset)
+        running |-> (valid == ({26'b0, lat_cycles} + 1 == (lat_div ? LAT_DIV : LAT_MUL))));
+
 endmodule
