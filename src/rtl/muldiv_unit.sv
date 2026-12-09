@@ -87,23 +87,25 @@ module muldiv_unit (
     // (restoring division is unique), but one subtract deep instead of four chained ones.
     // ge[k] = (r16 >= k*d) is monotone in k (a thermometer code), so the digit is the last k
     // with ge[k] set: sel[k] = ge[k] & ~ge[k+1] is one-hot.
-    logic [15:0][35:0] dmul;      // dmul[k] = k * divisor (36 bits: 15 * (2^32-1) < 2^36)
-    assign dmul[0]  = 36'b0;
-    assign dmul[1]  = {4'b0, divisor_r};
-    assign dmul[2]  = {3'b0, divisor_r, 1'b0};
-    assign dmul[3]  = {2'b0, d3_r};
-    assign dmul[4]  = {2'b0, divisor_r, 2'b0};
-    assign dmul[5]  = {1'b0, d5_r};
-    assign dmul[6]  = {1'b0, d3_r, 1'b0};
-    assign dmul[7]  = {1'b0, d7_r};
-    assign dmul[8]  = {1'b0, divisor_r, 3'b0};
-    assign dmul[9]  = d9_r;
-    assign dmul[10] = {d5_r, 1'b0};
-    assign dmul[11] = d11_r;
-    assign dmul[12] = {d3_r, 2'b0};
-    assign dmul[13] = d13_r;
-    assign dmul[14] = {d7_r, 1'b0};
-    assign dmul[15] = d15_r;
+    // dmul[k] = k * divisor, 36 bits each (15 * (2^32-1) < 2^36), as a flat vector: entry k is
+    // dmul[36*k +: 36] (a packed 2-D array would be tidier, but older yosys can't parse one).
+    logic [16*36-1:0] dmul;
+    assign dmul[36*0 +: 36] = 36'b0;
+    assign dmul[36*1 +: 36] = {4'b0, divisor_r};
+    assign dmul[36*2 +: 36] = {3'b0, divisor_r, 1'b0};
+    assign dmul[36*3 +: 36] = {2'b0, d3_r};
+    assign dmul[36*4 +: 36] = {2'b0, divisor_r, 2'b0};
+    assign dmul[36*5 +: 36] = {1'b0, d5_r};
+    assign dmul[36*6 +: 36] = {1'b0, d3_r, 1'b0};
+    assign dmul[36*7 +: 36] = {1'b0, d7_r};
+    assign dmul[36*8 +: 36] = {1'b0, divisor_r, 3'b0};
+    assign dmul[36*9 +: 36] = d9_r;
+    assign dmul[36*10 +: 36] = {d5_r, 1'b0};
+    assign dmul[36*11 +: 36] = d11_r;
+    assign dmul[36*12 +: 36] = {d3_r, 2'b0};
+    assign dmul[36*13 +: 36] = d13_r;
+    assign dmul[36*14 +: 36] = {d7_r, 1'b0};
+    assign dmul[36*15 +: 36] = d15_r;
 
     logic [35:0] r16;
     logic [16:0] div_ge;     // div_ge[k] = r16 >= k*d; [0] = 1, [16] = 0 (sentinels)
@@ -119,10 +121,10 @@ module muldiv_unit (
         logic [15:0] col;
         div_ge[0]  = 1'b1;
         div_ge[16] = 1'b0;
-        for (int k = 1; k < 16; k++) div_ge[k] = (r16 >= dmul[k]);
+        for (int k = 1; k < 16; k++) div_ge[k] = (r16 >= dmul[36*k +: 36]);
         for (int k = 0; k < 16; k++) div_sel[k] = div_ge[k] & ~div_ge[k+1];
         for (int j = 0; j < 36; j++) begin
-            for (int k = 0; k < 16; k++) col[k] = dmul[k][j];
+            for (int k = 0; k < 16; k++) col[k] = dmul[36*k + j];
             div_m[j] = |(div_sel & col);
         end
         div_digit[0] = |(div_sel & 16'hAAAA);
@@ -133,7 +135,8 @@ module muldiv_unit (
     assign div_rem_n = r16[31:0] - div_m[31:0];   // exact: the true difference is < d < 2^32
 
     // 3-operand add via one carry-save level, for the latch-time multiples (not two chained adds).
-    // The carry vector's top bit is dropped: every use sums to < 2^36, so it is always 0.
+    // The carry vector's top bit is dropped. It is always 0: no input has bit 35 set (in fact the
+    // carries above bit 33 are all 0 for both uses, 11d and 13d).
     function automatic [35:0] add3(input [35:0] x, input [35:0] y, input [35:0] z);
         logic [35:0] mj;
         mj   = (x & y) | (x & z) | (y & z);
