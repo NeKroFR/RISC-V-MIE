@@ -93,7 +93,10 @@ module Top #(
             // Clear RX flag when a load of the data register COMMITS. mem_re is the core's
             // load-commit strobe: a load the core refuses (PMP/KTRR/MTE fault, misaligned, ...)
             // must not consume the byte. (Before: any load opcode at UART_ADDR cleared it.)
-            if (mem_re && mem_addr == UART_ADDR) begin
+            // Only a byte that is actually pending is consumed: when rx_ready=0 the poll above
+            // may be latching a new byte this very cycle, and a read of the (stale) data register
+            // must not clear the flag on top of it (that byte would be lost).
+            if (mem_re && mem_addr == UART_ADDR && rx_ready) begin
                 rx_ready <= 1'b0;
             end
         end

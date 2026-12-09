@@ -5,9 +5,11 @@
 // addressed to the UART, including one the core refused: a PMP-denied U-mode load dropped the
 // byte, so a privileged reader lost input to an access that was supposed to have no effect.
 //
-// stdin.txt feeds "AB". The byte 'A' is pending when this starts; a U-mode load of the data
-// register is denied by PMP (no matching entry); the M-mode reads after it must still get 'A'
-// then 'B'. With the old Top.sv the denied load ate 'A' and the first read returned 'B'.
+// stdin.txt feeds "ABCDE". The byte 'A' is pending when this starts; a U-mode load of the data
+// register is denied by PMP (no matching entry). Every byte must then arrive exactly once and
+// in order: the M-mode reads get 'A'..'E', and after that no byte is pending. [5] also covers a
+// read landing in the cycle a new byte is latched. With the old
+// Top.sv the denied load ate 'A' (the buffer refilled with 'B'), so the reads got 'B', 'C'.
 #include <stdint.h>
 
 #define UART_ADDR     (*(volatile uint32_t *)0x40000000)
@@ -98,13 +100,30 @@ int main() {
     check("mtval=uart", TRAP_MTVAL, 0x40000000);
     __asm__ volatile("csrw 0x3A0, %0" :: "r"(0u));           // PMP off again
 
-    print("[3] Denied load left the byte pending... ");
+    print("[3] Denied load left 'A' pending... ");
     check("rx still ready", UART_LSR & 1u, 1);
+    check("first byte is A", UART_ADDR & 0xFFu, 'A');
 
-    print("[4] M-mode reads get A then B... ");
-    check("first byte", UART_ADDR & 0xFFu, 'A');
-    check("second ready", (uint32_t)wait_rx(), 1);
-    check("second byte", UART_ADDR & 0xFFu, 'B');
+    print("[4] Then B and C, each exactly once... ");
+    check("B ready", (uint32_t)wait_rx(), 1);
+    check("second byte is B", UART_ADDR & 0xFFu, 'B');
+    check("C ready", (uint32_t)wait_rx(), 1);
+    check("third byte is C", UART_ADDR & 0xFFu, 'C');
+
+    // [5] Two back-to-back reads of the data register: the first consumes 'D'; the second runs
+    // in the very cycle the UART latches 'E' (rx_ready was 0), so it reads stale data and must
+    // not clear the flag on top of the new byte. Before the fix, 'E' was silently lost.
+    print("[5] Back-to-back reads don't drop the next byte... ");
+    check("D ready", (uint32_t)wait_rx(), 1);
+    uint32_t first, second;
+    __asm__ volatile("lw %0, 0(%2)\n"
+                     "lw %1, 0(%2)\n"
+                     : "=&r"(first), "=&r"(second) : "r"(&UART_ADDR) : "memory");
+    check("first read is D", first & 0xFFu, 'D');
+    (void)second;                                      // stale buffer contents, unspecified
+    check("E still arrives", (uint32_t)wait_rx(), 1);
+    check("fifth byte is E", UART_ADDR & 0xFFu, 'E');
+    check("input exhausted", (uint32_t)wait_rx(), 0);
 
     print("\n");
     print_hex(pass_count);
