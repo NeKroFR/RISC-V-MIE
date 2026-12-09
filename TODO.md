@@ -22,7 +22,8 @@ combinational restructure. Note: `make synth`'s default abc inflates adders ~4x;
 
 Open (perf follow-ups, ranked in devdocs/perf/REPORT.md):
 
-- SRT divider (18 -> ~10 cycles); cheaper PMP NAPOT/NA4 match.
+- SRT divider (18 -> ~10 cycles). Depth: PMP, MTE and KTRR faults all arrive at 32-33, so only a joint
+  (e.g. sum-addressed) speedup of all three would shorten the path further.
 
 Remaining (environment-limited, not code gaps):
 

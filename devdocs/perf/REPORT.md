@@ -97,6 +97,32 @@ All three probes now fail, and C1, C2, C5, C6 and C8 were re-proven with the fix
 against its parent: all hold. Until then those commits were backed by the full test suites and
 reference-model asserts; the "formally proven" claim was overstated.
 
+## Independent review (2026-12-09, after C14)
+
+Two fresh reviewers (no access to my reasoning, only the code and the rules) checked the
+whole pass from `01f8d93` to `daada16`:
+
+- **Combinational restructures, end to end.** HEAD proven equivalent to the pre-perf core
+  `01f8d93` in one proof (118/118 registers, 2147/2147 points), with the AGU reverted to
+  `alu_result` (its non-memory don't-care was checked by hand: every consumer of the address is
+  gated by the op) and `trap_val` un-matched. This covers the whole chain, including the commits
+  whose own per-commit proofs predate the equiv fix. A mutant without the APRR lock was rejected.
+- **Timing engines.** muldiv: 2,001,568 ops against a C RV32M model (all edge-value pairs,
+  back-to-back, ~40k mid-op resets): 0 errors, latency exactly 6 / 18. QARMA: 300,000 vectors
+  against the pre-perf engine, inputs and keys changed mid-op, back-to-back sign/auth: 0
+  mismatches, 7 cycles. CPU handshakes: no double start, no stale valid.
+- **No regression found.** Follow-ups landed:
+  - the constant-latency property is now an SVA (shadow counter vs the documented 6/18);
+  - a pre-existing bug the review surfaced: a refused UART load (e.g. PMP-denied U-mode)
+    still consumed the RX byte. The core now exports a load-commit strobe `mem_re`
+    (`programs/uart_rx_test`);
+  - writing that test exposed a test-harness bug: the trap mailbox at `0x80000100` overlapped
+    program data in 21 programs (truncated strings, one printed pass count; no verdict
+    affected). linker.ld now reserves DMEM `0x000-0x3FF`;
+  - `make equiv-selftest`: 10 known-bad mutants (each black box's outputs, fault priority,
+    locks, a GXF wall) must be rejected by `make equiv`, so the soundness bug can't come back
+    silently.
+
 ## Rejected / not done
 
 - **Early-out MUL/DIV** (leading-zero skip): operand-dependent latency is a timing side channel.
@@ -124,10 +150,13 @@ reference-model asserts; the "formally proven" claim was overstated.
 
 1. ~~**CSR-file write enables**~~ done (C14, 42 → 40). The path now ends on many endpoints at
    once (CSR enables, regfile write, PC, memory port, tag RAM), all at `exc_valid` (36) + 2..4.
-   Further gains have to come from before `exc_valid`: the PMP match (below) and the MTE
-   tag-RAM read (~33, inherent to a 4096-entry mux).
+   Further gains have to come from before `exc_valid`, and its three late inputs arrive together
+   (ks-bal: PMP data fault 33, MTE tag check 33, KTRR 32; address 18), so all three would have
+   to speed up at once. The MTE read is a 4096-entry mux tree (log depth already); a
+   sum-addressed PMP/KTRR match (compare rs1 + imm against the bounds without waiting for the
+   add) would need the MTE side too.
 2. **Divide** (18 cycles): an SRT radix-4 divider with a carry-save remainder could do 2–3 digits
    per cycle (≈ 8–10 cycles), with a correction step in the result cycle. Constant time is easy
    to keep; the correction and digit selection are the risk. Few divides in the bench.
-3. **PMP match depth** (~15 levels after the address): a cheaper NAPOT/NA4 match is the next lever
-   there; the fused-compare route (C9) did not pay.
+3. **PMP match depth** (~15 levels after the address): only pays together with MTE and KTRR
+   (item 1); the fused-compare route (C9) did not pay on its own.
