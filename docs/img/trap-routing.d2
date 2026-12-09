@@ -1,0 +1,20 @@
+# Where a trap goes, depending on the guarded flags G and GT.
+# Render: make diagrams
+...@_style
+(** -> **)[*].style.font-color: "#0D32B2"
+(** -> **)[*].style.bold: true
+direction: down
+
+fault: "fault\n(waits until no stall)" { class: fault }
+g:  "G = 1 ?" { class: ask }
+gt: "GT = 1 ?" { class: ask }
+
+normal: "normal trap\nmepc, mcause, mtval, mstatus\npriv <- M\nPC <- mtvec" { class: datapath }
+guarded: "guarded exception\ngxf_epc, gxf_cause, gxf_tval\nGT <- 1, G stays 1\nkernel CSRs untouched\nPC <- gxf_tvec" { class: crypto }
+double: "double fault (terminal)\nlike a normal trap\nmcause <- 27, G <- 0, GT <- 0\nPC <- mtvec" { class: bad }
+
+fault -> g
+g -> normal: no
+g -> gt: yes
+gt -> guarded: no
+gt -> double: yes

@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="384" viewBox="0 0 880 384">
+<defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0D32B2"/></marker></defs>
+<rect width="100%" height="100%" fill="#ffffff"/>
+<rect x="130.0" y="20.0" width="250.0" height="70.0" rx="4" fill="#dbeafe" stroke="#1e3a8a" stroke-width="1.5"/>
+<text x="255.0" y="42.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#0f172a" text-anchor="middle">IMEM  64 KiB</text>
+<text x="255.0" y="60.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" fill="#475569" text-anchor="middle">code, loaded from imem.hex</text>
+<text x="255.0" y="75.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" fill="#475569" text-anchor="middle">KTRR / PROTECT can lock it</text>
+<text x="120.0" y="35.0" font-family="'Source Code Pro', Menlo, Consolas, monospace" font-size="12.5" fill="#475569" text-anchor="end">0x0000_0000</text>
+<rect x="130.0" y="96.0" width="250.0" height="26.0" rx="4" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="5 4"/>
+<text x="255.0" y="114.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-style="italic" fill="#475569" text-anchor="middle">unmapped</text>
+<rect x="130.0" y="128.0" width="250.0" height="44.0" rx="4" fill="#fef3c7" stroke="#92400e" stroke-width="1.5"/>
+<text x="255.0" y="150.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#0f172a" text-anchor="middle">EXIT</text>
+<text x="255.0" y="168.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" fill="#475569" text-anchor="middle">store = stop, value = exit code</text>
+<text x="120.0" y="143.0" font-family="'Source Code Pro', Menlo, Consolas, monospace" font-size="12.5" fill="#475569" text-anchor="end">0x1000_0000</text>
+<rect x="130.0" y="178.0" width="250.0" height="26.0" rx="4" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="5 4"/>
+<text x="255.0" y="196.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-style="italic" fill="#475569" text-anchor="middle">unmapped</text>
+<rect x="130.0" y="210.0" width="250.0" height="44.0" rx="4" fill="#dcfce7" stroke="#166534" stroke-width="1.5"/>
+<text x="255.0" y="232.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#0f172a" text-anchor="middle">UART</text>
+<text x="255.0" y="250.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" fill="#475569" text-anchor="middle">+0 data (TX / RX)   +4 status</text>
+<text x="120.0" y="225.0" font-family="'Source Code Pro', Menlo, Consolas, monospace" font-size="12.5" fill="#475569" text-anchor="end">0x4000_0000</text>
+<rect x="130.0" y="260.0" width="250.0" height="26.0" rx="4" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="5 4"/>
+<text x="255.0" y="278.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-style="italic" fill="#475569" text-anchor="middle">unmapped</text>
+<rect x="130.0" y="292.0" width="250.0" height="70.0" rx="4" fill="#dbeafe" stroke="#1e3a8a" stroke-width="1.5"/>
+<text x="255.0" y="314.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#0f172a" text-anchor="middle">DMEM  64 KiB</text>
+<text x="255.0" y="332.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" fill="#475569" text-anchor="middle">data, loaded from dmem.hex</text>
+<text x="120.0" y="307.0" font-family="'Source Code Pro', Menlo, Consolas, monospace" font-size="12.5" fill="#475569" text-anchor="end">0x8000_0000</text>
+<rect x="470.0" y="20.0" width="300.0" height="62.0" rx="2" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="620.0" y="40.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" fill="#0f172a" text-anchor="middle">reserved, 1 KiB</text>
+<text x="620.0" y="57.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" fill="#475569" text-anchor="middle">fixed test words: trap mailbox</text>
+<text x="620.0" y="72.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" fill="#475569" text-anchor="middle">0x100-0x10F, scratch 0x200</text>
+<text x="780.0" y="34.0" font-family="'Source Code Pro', Menlo, Consolas, monospace" font-size="12" fill="#475569" text-anchor="start">0x8000_0000</text>
+<rect x="470.0" y="82.0" width="300.0" height="36.0" rx="2" fill="#dbeafe" stroke="#1e3a8a" stroke-width="1.5"/>
+<text x="620.0" y="105.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#0f172a" text-anchor="middle">.rodata  .data</text>
+<text x="780.0" y="96.0" font-family="'Source Code Pro', Menlo, Consolas, monospace" font-size="12" fill="#475569" text-anchor="start">0x8000_0400</text>
+<rect x="470.0" y="118.0" width="300.0" height="44.0" rx="2" fill="#dbeafe" stroke="#1e3a8a" stroke-width="1.5"/>
+<text x="620.0" y="138.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#0f172a" text-anchor="middle">.bss  .sbss</text>
+<text x="620.0" y="155.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" fill="#475569" text-anchor="middle">zeroed by start.s</text>
+<rect x="470.0" y="162.0" width="300.0" height="64.0" rx="2" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="620.0" y="199.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" fill="#475569" text-anchor="middle">free</text>
+<rect x="470.0" y="226.0" width="300.0" height="44.0" rx="2" fill="#fef3c7" stroke="#92400e" stroke-width="1.5"/>
+<text x="620.0" y="246.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#0f172a" text-anchor="middle">stack</text>
+<text x="620.0" y="263.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" fill="#475569" text-anchor="middle">grows to lower addresses</text>
+<text x="780.0" y="270.0" font-family="'Source Code Pro', Menlo, Consolas, monospace" font-size="12" fill="#475569" text-anchor="start">0x8001_0000</text>
+<path d="M720,224 L720,186" fill="none" stroke="#0D32B2" stroke-width="1.6" marker-end="url(#arr)"/>
+<line x1="380.0" y1="292.0" x2="470.0" y2="20.0" stroke="#475569" stroke-width="1.2" stroke-dasharray="4 4"/>
+<line x1="380.0" y1="362.0" x2="470.0" y2="270.0" stroke="#475569" stroke-width="1.2" stroke-dasharray="4 4"/>
+<rect x="470.0" y="296.0" width="300.0" height="54.0" rx="4" fill="#ede9fe" stroke="#6d28d9" stroke-width="1.5" stroke-dasharray="5 4"/>
+<text x="620.0" y="318.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#0f172a" text-anchor="middle">MTE tag RAM  (not in the map)</text>
+<text x="620.0" y="337.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" fill="#475569" text-anchor="middle">4096 x 4 bits, one tag per 16 B of DMEM</text>
+</svg>

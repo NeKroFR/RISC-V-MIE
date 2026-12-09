@@ -1,0 +1,19 @@
+# PAC: PACIA/PACDA write the tag to rd; AUTIA/AUTDA recompute it and compare with rd.
+# Render: make diagrams
+...@_style
+(** -> **)[*].style.font-color: "#0D32B2"
+(** -> **)[*].style.bold: true
+direction: right
+
+in: "pointer (rs1)\nmodifier (rs2)\nkey IA or DA" { class: datapath }
+q: "QARMA-64-5\n7 cycles\nlow 32 bits" { class: crypto }
+sign: "PACIA / PACDA\nrd <- tag" { class: ok }
+cmp: "AUTIA / AUTDA\ntag == rd ?" { class: ask }
+ok: "continue" { class: ok }
+bad: "trap 18\nmtval = rs1" { class: bad }
+
+in -> q
+q -> sign: sign
+q -> cmp: check
+cmp -> ok: yes
+cmp -> bad: no

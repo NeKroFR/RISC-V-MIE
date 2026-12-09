@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="839" height="146" viewBox="0 0 839 146">
+<defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0D32B2"/></marker></defs>
+<rect width="100%" height="100%" fill="#ffffff"/>
+<text x="16.0" y="56.0" font-family="'Source Code Pro', Menlo, Consolas, monospace" font-size="15" font-weight="700" fill="#0f172a" text-anchor="start">aprr</text>
+<rect x="69.6" y="36.0" width="51.8" height="32.0" rx="2" fill="#fee2e2" stroke="#991b1b" stroke-width="1.5"/>
+<text x="95.5" y="57.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#0f172a" text-anchor="middle">LOCK</text>
+<text x="95.5" y="30.0" font-family="'Source Code Pro', Menlo, Consolas, monospace" font-size="11" fill="#475569" text-anchor="middle">31</text>
+<rect x="121.4" y="36.0" width="110.0" height="32.0" rx="2" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="176.4" y="57.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" fill="#475569" text-anchor="middle">0</text>
+<text x="176.4" y="30.0" font-family="'Source Code Pro', Menlo, Consolas, monospace" font-size="11" fill="#475569" text-anchor="middle">30:12</text>
+<rect x="231.4" y="36.0" width="69.8" height="32.0" rx="2" fill="#dbeafe" stroke="#1e3a8a" stroke-width="1.5"/>
+<text x="266.3" y="57.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#0f172a" text-anchor="middle">e3 XWR</text>
+<text x="266.3" y="30.0" font-family="'Source Code Pro', Menlo, Consolas, monospace" font-size="11" fill="#475569" text-anchor="middle">11:9</text>
+<rect x="301.2" y="36.0" width="69.8" height="32.0" rx="2" fill="#dbeafe" stroke="#1e3a8a" stroke-width="1.5"/>
+<text x="336.1" y="57.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#0f172a" text-anchor="middle">e2 XWR</text>
+<text x="336.1" y="30.0" font-family="'Source Code Pro', Menlo, Consolas, monospace" font-size="11" fill="#475569" text-anchor="middle">8:6</text>
+<rect x="371.0" y="36.0" width="69.8" height="32.0" rx="2" fill="#dbeafe" stroke="#1e3a8a" stroke-width="1.5"/>
+<text x="405.8" y="57.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#0f172a" text-anchor="middle">e1 XWR</text>
+<text x="405.8" y="30.0" font-family="'Source Code Pro', Menlo, Consolas, monospace" font-size="11" fill="#475569" text-anchor="middle">5:3</text>
+<rect x="440.7" y="36.0" width="69.8" height="32.0" rx="2" fill="#dbeafe" stroke="#1e3a8a" stroke-width="1.5"/>
+<text x="475.6" y="57.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#0f172a" text-anchor="middle">e0 XWR</text>
+<text x="475.6" y="30.0" font-family="'Source Code Pro', Menlo, Consolas, monospace" font-size="11" fill="#475569" text-anchor="middle">2:0</text>
+<text x="16.0" y="118.0" font-family="'Source Code Pro', Menlo, Consolas, monospace" font-size="15" font-weight="700" fill="#0f172a" text-anchor="start">sprr</text>
+<rect x="69.6" y="98.0" width="33.9" height="32.0" rx="2" fill="#dbeafe" stroke="#1e3a8a" stroke-width="1.5"/>
+<text x="86.6" y="119.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#0f172a" text-anchor="middle">EN</text>
+<text x="86.6" y="92.0" font-family="'Source Code Pro', Menlo, Consolas, monospace" font-size="11" fill="#475569" text-anchor="middle">31</text>
+<rect x="103.5" y="98.0" width="51.8" height="32.0" rx="2" fill="#fee2e2" stroke="#991b1b" stroke-width="1.5"/>
+<text x="129.4" y="119.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#0f172a" text-anchor="middle">LOCK</text>
+<text x="129.4" y="92.0" font-family="'Source Code Pro', Menlo, Consolas, monospace" font-size="11" fill="#475569" text-anchor="middle">30</text>
+<rect x="155.4" y="98.0" width="110.0" height="32.0" rx="2" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="210.4" y="119.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" fill="#475569" text-anchor="middle">0</text>
+<text x="210.4" y="92.0" font-family="'Source Code Pro', Menlo, Consolas, monospace" font-size="11" fill="#475569" text-anchor="middle">29:24</text>
+<rect x="265.4" y="98.0" width="69.8" height="32.0" rx="2" fill="#dbeafe" stroke="#1e3a8a" stroke-width="1.5"/>
+<text x="300.2" y="119.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#0f172a" text-anchor="middle">lut[7]</text>
+<text x="300.2" y="92.0" font-family="'Source Code Pro', Menlo, Consolas, monospace" font-size="11" fill="#475569" text-anchor="middle">23:21</text>
+<rect x="335.1" y="98.0" width="69.8" height="32.0" rx="2" fill="#dbeafe" stroke="#1e3a8a" stroke-width="1.5"/>
+<text x="370.0" y="119.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#0f172a" text-anchor="middle">lut[6]</text>
+<text x="370.0" y="92.0" font-family="'Source Code Pro', Menlo, Consolas, monospace" font-size="11" fill="#475569" text-anchor="middle">20:18</text>
+<rect x="404.9" y="98.0" width="69.8" height="32.0" rx="2" fill="#dbeafe" stroke="#1e3a8a" stroke-width="1.5"/>
+<text x="439.8" y="119.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#0f172a" text-anchor="middle">lut[5]</text>
+<text x="439.8" y="92.0" font-family="'Source Code Pro', Menlo, Consolas, monospace" font-size="11" fill="#475569" text-anchor="middle">17:15</text>
+<rect x="474.6" y="98.0" width="69.8" height="32.0" rx="2" fill="#dbeafe" stroke="#1e3a8a" stroke-width="1.5"/>
+<text x="509.5" y="119.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#0f172a" text-anchor="middle">lut[4]</text>
+<text x="509.5" y="92.0" font-family="'Source Code Pro', Menlo, Consolas, monospace" font-size="11" fill="#475569" text-anchor="middle">14:12</text>
+<rect x="544.4" y="98.0" width="69.8" height="32.0" rx="2" fill="#dbeafe" stroke="#1e3a8a" stroke-width="1.5"/>
+<text x="579.3" y="119.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#0f172a" text-anchor="middle">lut[3]</text>
+<text x="579.3" y="92.0" font-family="'Source Code Pro', Menlo, Consolas, monospace" font-size="11" fill="#475569" text-anchor="middle">11:9</text>
+<rect x="614.2" y="98.0" width="69.8" height="32.0" rx="2" fill="#dbeafe" stroke="#1e3a8a" stroke-width="1.5"/>
+<text x="649.0" y="119.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#0f172a" text-anchor="middle">lut[2]</text>
+<text x="649.0" y="92.0" font-family="'Source Code Pro', Menlo, Consolas, monospace" font-size="11" fill="#475569" text-anchor="middle">8:6</text>
+<rect x="683.9" y="98.0" width="69.8" height="32.0" rx="2" fill="#dbeafe" stroke="#1e3a8a" stroke-width="1.5"/>
+<text x="718.8" y="119.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#0f172a" text-anchor="middle">lut[1]</text>
+<text x="718.8" y="92.0" font-family="'Source Code Pro', Menlo, Consolas, monospace" font-size="11" fill="#475569" text-anchor="middle">5:3</text>
+<rect x="753.7" y="98.0" width="69.8" height="32.0" rx="2" fill="#dbeafe" stroke="#1e3a8a" stroke-width="1.5"/>
+<text x="788.6" y="119.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#0f172a" text-anchor="middle">lut[0]</text>
+<text x="788.6" y="92.0" font-family="'Source Code Pro', Menlo, Consolas, monospace" font-size="11" fill="#475569" text-anchor="middle">2:0</text>
+</svg>

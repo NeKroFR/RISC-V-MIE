@@ -1,7 +1,8 @@
 # RISC-V MIE datapath overview.
+# d2-flags:
 #
 # Render:
-#   d2 --layout=elk --pad=20 docs/img/architecture.d2 docs/img/architecture.svg
+#   make diagrams   (or: d2 --layout=elk --pad=20 docs/img/architecture.d2 docs/img/architecture.svg)
 #
 # Live iteration:
 #   d2 --layout=elk --watch docs/img/architecture.d2
@@ -10,6 +11,8 @@
 #   - PC reg + next-pc mux are merged into one "PC" node.
 #   - Branch-target adder (pc+imm / rd1+imm for JALR) is folded into the
 #     "imm_ext -> PC: br_tgt" edge.
+#   - AGU = the dedicated load/store address adder (rs1 + imm); KTRR's range check is
+#     inline in riscv_cpu.sv, shown as the "ktrr_chk" edge.
 #   - AUT comparator (qarma_result vs rd3) is folded into the
 #     "qarma -> fault_merge: pac_fail" edge; rd3 is shown separately.
 #   - Fault Merge and Imm Ext are inline always_comb in riscv_cpu.sv,
@@ -40,14 +43,16 @@ cpu: "RISC-V CPU" {
   imm_ext:     "Imm Ext"          { class: mux }
   controller:  "Controller"       { class: control }
   alu:         "ALU\nRV32I"       { class: datapath }
-  muldiv:      "Mul/Div\nRV32M 32 cyc" { class: datapath }
+  muldiv:      "Mul/Div\nMUL 6 / DIV 10 cyc" { class: datapath }
   reg_file:    "Reg File\n32x32"  { class: datapath }
-  qarma:       "QARMA-64-5\n14 cyc" { class: crypto }
+  qarma:       "QARMA-64-5\n7 cyc" { class: crypto }
+  agu:         "AGU\nrs1 + imm"     { class: datapath }
+  bcmp:        "Branch Cmp\n== < <u"   { class: datapath }
   result_mux:  "Result Mux"       { class: mux }
   pmp:         "PMP\n4 ent + SPRR remap + APRR mask" { class: fault }
   mte:         "MTE Unit\nTag RAM 4096x4b" { class: fault }
   fault_merge: "Fault Merge"      { class: fault }
-  csr:         "CSR Unit\nmstatus/mepc/mcause\nmtvec/mtval/mscratch\npmp/pac/ktrr/mte/aprr/sprr/gxf regs\nG flag, genter/gexit/gret" { class: crypto }
+  csr:         "CSR Unit\ntrap state, G / GT flags\nPMP, PAC, KTRR, MTE,\nAPRR, SPRR, GXF regs" { class: crypto }
 
   # datapath
   imm_ext     -> alu:        imm
@@ -57,8 +62,13 @@ cpu: "RISC-V CPU" {
   reg_file    -> muldiv:     rd1,rd2
   reg_file    -> fault_merge: rd3
   alu         -> result_mux: alu_res
-  alu         -> pmp:        addr
-  alu         -> mte:        addr,ptr_tag
+  reg_file    -> agu:        rd1
+  imm_ext     -> agu:        imm
+  reg_file    -> bcmp:       rd1,rd2
+  bcmp        -> pc:         taken
+  agu         -> pmp:        addr
+  agu         -> mte:        addr,ptr_tag
+  agu         -> fault_merge: ktrr_chk
   qarma       -> result_mux: pac_res
   muldiv      -> result_mux: muldiv_res
   mte         -> result_mux: irg_res,ldg_res
@@ -77,7 +87,6 @@ cpu: "RISC-V CPU" {
   # fault chain
   pmp         -> fault_merge: pmp_flt,overlay_26
   qarma       -> fault_merge: pac_fail
-  csr         -> fault_merge: ktrr_chk
   mte         -> fault_merge: tag_flt
   fault_merge -> csr:         cause
 
@@ -95,8 +104,8 @@ uart: "UART"         { class: control }
 imem            -> cpu.controller: instr
 imem            -> cpu.imm_ext:    instr
 cpu.pc          -> imem:           pc
-cpu.alu         -> dmem:           addr
-cpu.alu         -> uart:           addr
+cpu.agu         -> dmem:           addr
+cpu.agu         -> uart:           addr,re
 cpu.reg_file    -> dmem:           store
 cpu.reg_file    -> uart:           store
 dmem            -> cpu.result_mux: rdata

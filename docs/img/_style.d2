@@ -1,0 +1,15 @@
+# Shared look for the small diagrams (same palette as architecture.d2).
+# Imported with `...@_style`; not rendered on its own. (Edge-label style has to sit in each
+# file: d2 globs don't reach across an import.)
+classes: {
+  datapath: { style: { font-size: 19; fill: "#dbeafe"; stroke: "#1e3a8a"; border-radius: 4 } }
+  control:  { style: { font-size: 19; fill: "#dcfce7"; stroke: "#166534"; border-radius: 4 } }
+  fault:    { style: { font-size: 19; fill: "#fee2e2"; stroke: "#991b1b"; border-radius: 4 } }
+  crypto:   { style: { font-size: 19; fill: "#ede9fe"; stroke: "#6d28d9"; border-radius: 4 } }
+  mux:      { style: { font-size: 19; fill: "#fef3c7"; stroke: "#92400e"; border-radius: 4 } }
+  state:    { style: { font-size: 19; fill: "#f8fafc"; stroke: "#334155"; border-radius: 16; bold: true } }
+  ask:      { shape: diamond; style: { font-size: 18; fill: "#fef3c7"; stroke: "#92400e" } }
+  ok:       { style: { font-size: 19; fill: "#dcfce7"; stroke: "#166534"; border-radius: 16 } }
+  bad:      { style: { font-size: 19; fill: "#fee2e2"; stroke: "#991b1b"; border-radius: 16 } }
+  group:    { style: { fill: "#fafafa"; stroke-dash: 4; bold: true } }
+}

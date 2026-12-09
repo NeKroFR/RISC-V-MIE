@@ -1,0 +1,28 @@
+# Fault priority: when several faults hit one instruction, the top one is reported.
+# Render: make diagrams
+...@_style
+(** -> **)[*].style.font-color: "#0D32B2"
+(** -> **)[*].style.bold: true
+
+ladder: "highest priority first" {
+  class: group
+  grid-rows: 8
+  grid-columns: 2
+  grid-gap: 6
+  n0: "1" { class: fault; width: 110; style.font-size: 18 }
+  d0: "instruction fetch fault (PMP X, fetch outside IMEM)" { class: fault; width: 440; style.bold: false }
+  n1: "0" { class: fault; width: 110; style.font-size: 18 }
+  d1: "instruction address misaligned (jump / branch target)" { class: fault; width: 440; style.bold: false }
+  n2: "2 / 3 / 8 / 11" { class: control; width: 110; style.font-size: 18 }
+  d2: "illegal, ebreak, ecall (incl. GXF misuse)" { class: control; width: 440; style.bold: false }
+  n3: "18" { class: crypto; width: 110; style.font-size: 18 }
+  d3: "PAC authentication failure" { class: crypto; width: 440; style.bold: false }
+  n4: "4 / 6" { class: mux; width: 110; style.font-size: 18 }
+  d4: "load / store misaligned" { class: mux; width: 440; style.bold: false }
+  n5: "24" { class: fault; width: 110; style.font-size: 18 }
+  d5: "KTRR store, or IMEM store after PROTECT" { class: fault; width: 440; style.bold: false }
+  n6: "5 / 7 / 26" { class: fault; width: 110; style.font-size: 18 }
+  d6: "PMP load / store (26: SPRR / APRR denied it)" { class: fault; width: 440; style.bold: false }
+  n7: "25" { class: datapath; width: 110; style.font-size: 18 }
+  d7: "EMTE tag fault (sync mode)" { class: datapath; width: 440; style.bold: false }
+}

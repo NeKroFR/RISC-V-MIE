@@ -14,6 +14,7 @@ help:
 	@echo "  profile       Cycle breakdown per program (stalls, traps, loads/stores)"
 	@echo "  equiv         Formal equivalence of the working-tree core vs REF (default HEAD)"
 	@echo "  equiv-selftest Check that make equiv rejects known-bad mutants (several min)"
+	@echo "  diagrams      Re-render the doc figures in docs/img (needs d2)"
 	@echo "  clean         Remove build artifacts (hex, sim model, .synth_work)"
 	@echo "  help          Show this list"
 	@echo ""
@@ -68,10 +69,13 @@ equiv:
 equiv-selftest:
 	@bash scripts/equiv_selftest.sh $(or $(REF),HEAD)
 
+diagrams:
+	@bash scripts/diagrams.sh
+
 clean:
 	cd $(PROGRAM) && make clean
 	rm -f imem.hex dmem.hex
 	rm -rf .synth_work .synth_top
 	cd sim/verilator && make clean
 
-.PHONY: all help build-program sim test bench bench-regen synth synth-top opbench profile equiv equiv-selftest clean
+.PHONY: all help build-program sim test bench bench-regen synth synth-top opbench profile equiv equiv-selftest diagrams clean

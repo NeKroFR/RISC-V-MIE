@@ -1,0 +1,33 @@
+# One load/store, one cycle: every check runs in parallel, the fault merge picks the winner.
+# Render: make diagrams
+...@_style
+(** -> **)[*].style.font-color: "#0D32B2"
+(** -> **)[*].style.bold: true
+direction: down
+
+agu: "AGU: rs1 + imm\nMTE tag bits 27:24 stripped" { class: datapath }
+
+checks: "same cycle, in parallel" {
+  class: group
+  mis:  "misaligned?\n4 / 6" { class: fault }
+  ktrr: "KTRR range or IMEM seal?\n24" { class: fault }
+  pmp:  "PMP + SPRR + APRR\n5 / 7 / 26" { class: fault }
+  mte:  "MTE tag check\n25 (sync mode)" { class: fault }
+}
+
+early: "earlier faults\nfetch 1, jump 0, illegal 2,\necall 8/11, ebreak 3, PAC 18" { class: fault }
+merge: "fault merge\n(highest priority wins)" { class: fault }
+ok:  "commit\nreg write / store / UART read" { class: ok }
+bad: "trap\nnothing commits" { class: bad }
+
+agu -> checks.mis
+agu -> checks.ktrr
+agu -> checks.pmp
+agu -> checks.mte
+checks.mis -> merge
+checks.ktrr -> merge
+checks.pmp -> merge
+checks.mte -> merge
+early -> merge
+merge -> ok: no fault
+merge -> bad: fault

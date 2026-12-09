@@ -1,0 +1,20 @@
+# Privilege and guarded states. G only ever rises through genter.
+# Render: make diagrams
+# layout: dagre
+...@_style
+(** -> **)[*].style.font-color: "#0D32B2"
+(** -> **)[*].style.bold: true
+direction: right
+
+u: "U-mode" { class: state }
+k: "kernel\nM, G=0" { class: state }
+g: "guarded\nM, G=1, GT=0" { class: state; style.fill: "#ede9fe" }
+h: "guarded handler\nM, G=1, GT=1" { class: state; style.fill: "#ede9fe" }
+
+u -> k: "trap / ecall"
+k -> u: mret
+k -> g: "genter\nPC <- gxf_vec"
+g -> k: "gexit\nPC <- gxf_ret"
+g -> h: "fault\nPC <- gxf_tvec"
+h -> g: "gret\nPC <- gxf_epc"
+h -> k: "gexit, or\nfault (cause 27)"

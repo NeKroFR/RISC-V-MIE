@@ -1,0 +1,34 @@
+# MTE tag check on one load/store (mte_unit.sv, all in one cycle).
+# Render: make diagrams
+...@_style
+(** -> **)[*].style.font-color: "#0D32B2"
+(** -> **)[*].style.bold: true
+direction: down
+
+acc: "load / store" { class: datapath }
+en: "EN = 1 and\naddress in DMEM?" { class: ask }
+skip: "no check" { class: ok }
+poison: "granule tag\n= 0xF ?" { class: ask }
+zero: "pointer tag\n= 0 ?" { class: ask }
+strict: "STRICT = 1 and\ngranule tag != 0 ?" { class: ask }
+eq: "pointer tag =\ngranule tag ?" { class: ask }
+match: "match" { class: ok }
+mis: "mismatch" { class: fault }
+sync: "SYNC = 1 ?" { class: ask }
+trap: "trap 25\naccess blocked" { class: bad }
+async: "access completes\nmte_status sticky bit set" { class: mux }
+
+acc -> en
+en -> skip: no
+en -> poison: yes
+poison -> mis: yes
+poison -> zero: no
+zero -> strict: yes
+zero -> eq: no
+strict -> mis: yes
+strict -> match: "no (wildcard)"
+eq -> match: yes
+eq -> mis: no
+mis -> sync
+sync -> trap: yes
+sync -> async: no
