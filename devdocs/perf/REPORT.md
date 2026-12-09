@@ -36,7 +36,7 @@ whole-core critical path.
 Only the programs that execute PAC/M-ops changed (the bench is UART-print-bound, CPI 1.00):
 pac_test 3013 → 2925 (−2.9%), mul_test 8494 → 8350 (−1.7%), stall_trap_test 1995 → 1987.
 All others identical. Suite total 69,584 → 69,344; stall cycles 465 → 225.
-**`scripts/bench_baseline.txt` has NOT been regenerated (needs your OK).**
+`scripts/bench_baseline.txt` regenerated with these counts on 2026-12-09 (user-approved).
 
 ## Landed
 

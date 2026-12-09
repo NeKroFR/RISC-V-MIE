@@ -11,11 +11,11 @@ misalign_test 1839
 mte_tag0_evade 1708
 mte_test 3689
 mte_uaf 3442
-mul_test 8494
-pac_test 3013
+mul_test 8350
+pac_test 2925
 pmp_test 3612
 priv_test 1991
 sprr_flip 3413
 sprr_test 4135
-stall_trap_test 1995
+stall_trap_test 1987
 stg_perm_test 1546

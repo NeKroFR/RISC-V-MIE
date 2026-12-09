@@ -21,7 +21,6 @@ PMP entry off the address path), PAC 15 -> 7 cycles, RV32M 34 -> 18 cycles (cons
 
 Open (perf follow-ups, ranked in devdocs/perf/REPORT.md):
 
-- Regenerate the bench baseline for pac_test / mul_test / stall_trap_test (faster now; awaiting OK).
 - Dedicated AGU adder; 3 QARMA steps/cycle; radix-16 M-ext.
 - Add a test for an APRR R-mask on a load (coverage gap found by mutation testing).
 
