@@ -60,8 +60,8 @@ adders, structure-preserving `abc -fast`; relative, not ns). See `devdocs/perf/`
 
 | | levels |
 |---|---:|
-| Whole core, all features | **49** (82 at baseline; 69 after perf C1, 62 after C2, 49 after C5) |
-| Whole core, security tied off | 45 (54 at baseline; 52 after C1/C2, 45 after C6) |
+| Whole core, all features | **48** (82 at baseline; 69 after perf C1, 62 after C2, 49 after C5, 48 after C7) |
+| Whole core, security tied off | 38 (54 at baseline; 52 after C1/C2, 45 after C6, 38 after C7) |
 | Data address ready (`mem_addr`) | 19 (33 before C5) |
 
 Path: `instr` → regfile → dedicated address adder (perf C5) → `mem_addr` → PMP match → one-hot first-match →
@@ -82,8 +82,9 @@ picked by opcode bits alone, instead of the ALU (perf C5). It equals the ALU's a
 memory op (SVA, and `make equiv` on a `is_memop ? agu : alu_result` variant); on other
 instructions the address is a don't-care, since every consumer (PMP, KTRR, misalign, MTE,
 STG, `trap_val`'s data tier, the memory port) is gated by the op. With the address 14 levels
-earlier, the longest path is now the PAC AUT result (last QARMA step pair → compare → fault
-merge), with address → PMP → merge just behind it.
+earlier, the PAC AUT result (last QARMA step pair → compare → fault merge) became the longest
+path; perf C7 computes the output from a copy of steps 12-13 with constant step numbers
+(no step-select mux; +8% QARMA cells), so the longest path is address → PMP → merge again.
 
 ## Modules
 

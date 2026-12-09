@@ -340,9 +340,15 @@ module qarma64 (
         end
     end
 
-    // Final whitening is combinational on the cycle that runs steps 12-13.
+    // Final whitening is combinational on the cycle that runs steps 12-13. The output comes
+    // from its own copy of that step pair with the step numbers constant, so synthesis drops
+    // the step-select muxes and round-constant decode from it: the AUT compare -> fault merge
+    // path sits behind this (perf C7). Identical to step_b whenever valid (counter == 12).
+    logic [127:0] fin_a, fin_b;
+    assign fin_a  = qstep(4'd12, state_reg,      tk_reg,      k0_reg, w0_reg, w1_reg);
+    assign fin_b  = qstep(4'd13, fin_a[127:64],  fin_a[63:0], k0_reg, w0_reg, w1_reg);
     assign valid  = running & (counter == 4'd12);
     assign busy   = running;
-    assign result = valid ? (step_b[127:64] ^ w1_reg) : 64'b0;
+    assign result = valid ? (fin_b[127:64] ^ w1_reg) : 64'b0;
 
 endmodule
