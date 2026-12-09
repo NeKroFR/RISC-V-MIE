@@ -90,8 +90,11 @@ R-type `.insn r opcode, funct3, funct7, rd, rs1, rs2`. Pin operands with explici
 
 Highest → lowest; named tier conditions `f_*` + cumulative `hi*` feed both the merge and
 the full-ladder SVA (audit B2). The merge is a flat one-hot priority encoder: tier k wins as
-`s_k = f_k & ~hi_{k-1}`, and cause / `trap_val` are AND-OR selects over the `s_k` (perf C1;
-same function as the original if/else ladder, proven by `make equiv`). Standard misalignment tiers 0/4/6 (F8/F9)
+`s_k = f_k & ~hi_{k-1}`, and the cause is an AND-OR select over the `s_k` (perf C1; same
+function as the original if/else ladder, proven by `make equiv`). `trap_val` is selected from
+the four early tiers only (perf C8): it is latched only on `exc_valid`, and every data tier
+reports the address, so "no early tier fired" means the address; its no-exception value is a
+don't-care. Standard misalignment tiers 0/4/6 (F8/F9)
 were added after the original Phase-0.4 target; STG participates in the store tier (A2).
 
 ```

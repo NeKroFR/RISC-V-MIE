@@ -68,7 +68,8 @@ Path: `instr` → regfile → dedicated address adder (perf C5) → `mem_addr` �
 AND-OR of per-entry denials (SPRR/APRR pre-applied per entry, perf C2) → load/store fault
 (MTE tag compare in parallel) → fault merge →
 `exc_valid` → `pc_next` / CSR trap state / `mtval`. The fault merge is a flat one-hot
-priority encoder (`s_k = f_k & ~hi_{k-1}`, AND-OR cause and `trap_val` selects), so the
+priority encoder (`s_k = f_k & ~hi_{k-1}`, AND-OR cause select; `trap_val` from the four
+early tiers only, perf C8, so the late PMP/KTRR/MTE faults never reach it), so the
 late PMP tiers are ~2 gates from its outputs, and `exc_valid` is the last select into
 `pc_next` and the CSR file (perf C1, proven equivalent to the old if/else ladder by
 `make equiv`).

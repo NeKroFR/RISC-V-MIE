@@ -361,16 +361,20 @@ module riscv_cpu
 
     // mtval: misaligned target for instr-misalign; faulting (effective) address for
     // data-address / PMP / KTRR / APRR / EMTE; the auth-failing pointer for PAC; 0 for the
-    // controller tier. Selected straight from the one-hot tiers rather than re-decoding the
-    // merged cause (which cost ~9 gate levels on the critical path). With no fault the value
-    // is never consumed (mtval/gxf_tval only latch on exc_valid); it is pc_target, exactly what
-    // the old cause-0 decode produced, so `make equiv` can compare the wire exactly.
-    logic s_data;
-    assign s_data   = s_lmis | s_smis | s_ktrr | s_pload | s_pstore | s_mte;
-    assign trap_val = ({32{s_ifetch}}            & pc)
-                    | ({32{s_imis | ~exc_valid}} & pc_target)
-                    | ({32{s_pac}}               & rd1)          // the pointer that failed auth
-                    | ({32{s_data}}              & data_addr_eff);
+    // controller tier. trap_val is only latched on exc_valid (into mtval or gxf_tval), and
+    // every data tier reports the same address, so given an exception the value is decided by
+    // the four early tiers alone: none of them => it was a data fault => the address. That
+    // keeps the late PMP/KTRR/MTE faults out of trap_val entirely (perf C8). With no exception
+    // the value is a don't-care (now the address; `make equiv` runs with NOMATCH=trap_val).
+    logic t_ifetch, t_imis, t_pac, t_data;
+    assign t_ifetch = f_ifetch;
+    assign t_imis   = f_imis & ~hi1;
+    assign t_pac    = f_pac  & ~hi3;
+    assign t_data   = ~hi4;
+    assign trap_val = ({32{t_ifetch}} & pc)
+                    | ({32{t_imis}}   & pc_target)
+                    | ({32{t_pac}}    & rd1)          // the pointer that failed auth
+                    | ({32{t_data}}   & data_addr_eff);
 
     // CSR write data: register value for CSRRW/S/C, zero-extended zimm for I-variants
     assign csr_wdata = instr[14] ? {27'b0, instr[19:15]} : rd1;

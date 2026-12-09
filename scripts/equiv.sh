@@ -12,6 +12,9 @@
 # never the reverse. No `-undef`: a black box's outputs are undriven, and with -undef an X in
 # gold is a don't-care, which made almost every proof vacuous (caught by mutation testing).
 # Registers are matched by name; the script fails if a gold register has no gate match.
+# NOMATCH="wire ..." un-matches internal wires whose value legitimately changed on cycles where
+# nothing consumes it (equiv_make -blacklist). Sound: it only removes cut points; every
+# register and output is still a proof obligation, now proven through the wire's full cone.
 #
 # Not for changes that alter cycle timing (PAC/M-ext latency): those have different state
 # machines by design and are checked by the KAT / riscv-tests / programs instead.
@@ -53,7 +56,7 @@ EOF
     cat <<EOF
 design -copy-from gold -as gold gold
 design -copy-from gate -as gate gate
-equiv_make gold gate equiv
+equiv_make ${NOMATCH:+-blacklist $W/nomatch.txt} gold gate equiv
 hierarchy -top equiv
 opt_clean
 equiv_simple
@@ -61,6 +64,7 @@ equiv_induct
 equiv_status -assert
 EOF
 } > "$W/eq.ys"
+[ -z "${NOMATCH:-}" ] || { printf '%s\n' $NOMATCH > "$W/nomatch.txt"; echo "  not matched by name: $NOMATCH"; }
 
 echo "== equivalence: working tree vs $REF (riscv_cpu, flattened) =="
 # Registers are matched by NAME; a register renamed in the gate would silently go unchecked,
