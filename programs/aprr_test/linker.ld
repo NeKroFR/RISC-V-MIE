@@ -15,6 +15,11 @@ SECTIONS
 
     .data : {
         _data_start = .;
+        /* 0x80000000-0x800003FF is reserved for fixed-address test words: the trap mailbox that
+           start.s and main.c share (0x80000100-0x8000010F: mcause, M-mode return, mtval, ...)
+           and scratch targets such as 0x80000200. Without the gap, .rodata/.sbss landed there
+           and a trap overwrote program data. */
+        . = . + 0x400;
         *(.rodata*)
         *(.data*)
         _data_end = .;

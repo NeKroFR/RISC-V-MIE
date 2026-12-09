@@ -154,6 +154,9 @@ Files: `main.c` + `start.s` + `linker.ld` + `Makefile` (copy from `pac_test`, ch
   `pass_count`/`fail_count`; end with the `N passed, M failed` summary; `return fail_count`.
 - A program that prints `passed, ` and returns 0 is auto-added to the `make test` gate.
 - Attack demos may loop / read stdin — they are SKIPped by the gate (model on `programs/buffer_overflow`).
+- DMEM `0x80000000-0x800003FF` is reserved by `linker.ld` for fixed-address test words: the trap
+  mailbox `start.s` writes (`0x80000100` mcause, `0x104` M-mode return, `0x108` mtval, `0x10C`)
+  and scratch targets like `0x80000200`. Program data starts at `0x80000400`.
 
 ## Style contract (SystemVerilog)
 
