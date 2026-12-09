@@ -12,7 +12,7 @@ Simulated via Verilator with DPI-C for UART I/O.
 | Extension | Instructions |
 |-----------|-------------|
 | RV32I | ADD, SUB, AND, OR, XOR, SLL, SRL, SRA, SLT, SLTU + immediate variants, LB/H/W/BU/HU, SB/H/W, BEQ/NE/LT/GE/LTU/GEU, JAL, JALR, LUI, AUIPC, ECALL, EBREAK, FENCE (NOP), MRET |
-| RV32M | MUL, MULH, MULHSU, MULHU, DIV, DIVU, REM, REMU (iterative, `muldiv_unit`: MUL* 6 cycles, DIV*/REM* 18, constant-time) |
+| RV32M | MUL, MULH, MULHSU, MULHU, DIV, DIVU, REM, REMU (iterative, `muldiv_unit`: MUL* 6 cycles, DIV*/REM* 10, constant-time) |
 | Zicsr | CSRRW, CSRRS, CSRRC, CSRRWI, CSRRSI, CSRRCI |
 | Custom-0 (PAC) | PACIA, PACDA, AUTIA, AUTDA |
 | Custom-1 (MTE) | IRG, STG, LDG |
@@ -110,7 +110,7 @@ committing load (no trap, no redirect, no stall). Read side effects (UART RX con
 CPU core. PC logic, immediate decoder, controller/ALU/regfile/CSR/PMP/QARMA/muldiv
 instantiation, load extension (LB/LH/LBU/LHU alignment), store alignment (SB/SH byte
 enables), branch resolution, PMP + PAC + KTRR fault merge, result mux, and stall gating.
-The QARMA-64 (PAC, 7 cycles) and `muldiv_unit` (RV32M: MUL* 6 cycles, DIV*/REM* 18) engines each stall the
+The QARMA-64 (PAC, 7 cycles) and `muldiv_unit` (RV32M: MUL* 6 cycles, DIV*/REM* 10) engines each stall the
 pipeline while running. KTRR fault check is inline (two comparators, no separate module).
 
 ### `controller.sv`
@@ -137,9 +137,12 @@ no operand-dependent timing channel.
   a shift-add step is one 3:2 compressor with no carry propagation: bit 0 of the window is
   final after the compressor and shifts into `lo`. 8 steps per cycle (24-25 levels); the one
   real add, `hi = hi_s + hi_c`, is done once in the result cycle.
-- **Divide, 18 cycles** (1 latch + 16 iterations + 1 result; was 34). One radix-4 restoring
-  step per cycle: trial-subtract 1x/2x/3x the divisor in parallel (3x latched at start) and
-  keep the largest that fits, one subtract deep (~28 levels).
+- **Divide, 10 cycles** (1 latch + 8 iterations + 1 result; was 34, then 18 at radix 4). One
+  radix-16 restoring step per cycle (perf C15): shift in 4 dividend bits, compare the partial
+  remainder against all 15 multiples 1x..15x of the divisor in parallel (carry-out-only
+  compares), take the largest that fits as the digit, and subtract that one multiple. The odd
+  multiples 3x..15x are latched at start (11x and 13x via one carry-save level, so no chained
+  adds); the even ones are shifts. ~33 levels per cycle, +6.4k cells (ks-bal).
 
 Both stay well under the core's critical path (`make synth-top`).
 
@@ -669,7 +672,7 @@ stall to clear, else re-firing trap entry each frozen cycle corrupts `mstatus`/`
 Driven by two multi-cycle units sharing the same handshake:
 `stall = (is_pac & ~qarma_valid) | (is_muldiv & ~muldiv_valid)`.
 QARMA-64 (PAC) freezes the pipeline for 6 cycles (7 including the retiring cycle); `muldiv_unit` (RV32M) for 5 on a
-multiply (8 carry-save steps per cycle) and 17 on a divide (one radix-4 step per cycle). Each latches its operands on a `start`
+multiply (8 carry-save steps per cycle) and 9 on a divide (one radix-16 step per cycle). Each latches its operands on a `start`
 pulse and pulses `valid` for one cycle when the result is ready, at which point `stall`
 drops and the instruction retires.
 

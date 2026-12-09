@@ -5,8 +5,9 @@
 // gate levels vs the security stack's ~27-49). This moves it onto the existing pipeline
 // stall, the same way QARMA-64 already does for PAC: a `start` pulse latches the operands,
 // `busy` freezes the pipeline, and `valid` pulses for one cycle when the result is ready.
-// Divide: 32 restoring-division steps, two per cycle (perf C4: one radix-4 step with parallel
-// 1x/2x/3x trial subtracts), 16 iterations: 18 cycles including the latch and result cycles.
+// Divide: 32 restoring-division steps, four per cycle (perf C15: one radix-16 step with all 15
+// trial subtracts 1x..15x in parallel; C4 was radix-4), 8 iterations: 10 cycles including the
+// latch and result cycles.
 // Multiply: 32 shift-add steps with the high half kept in CARRY-SAVE form (perf C10), so a
 // step is one 3:2 compressor with no carry propagation; 8 steps per cycle, 4 iterations:
 // 6 cycles. The one real add (hi = sum + carry) happens once, in the result cycle.
@@ -27,7 +28,7 @@ module muldiv_unit (
     output logic        busy
 );
 
-    localparam int DIV_ITER  = 16;  // radix-4 division iterations (2 quotient bits each)
+    localparam int DIV_ITER  = 8;   // radix-16 division iterations (4 quotient bits each)
     localparam int MUL_STEPS = 8;   // carry-save multiply steps per iteration
     localparam int MUL_ITER  = 32 / MUL_STEPS;
 
@@ -72,27 +73,71 @@ module muldiv_unit (
     // starts as the multiplier and shifts right as product bits arrive at its top.
     logic [31:0] hi_s, hi_c, prod_lo, mcand;
     logic [31:0] quot, divisor_r; // divide: quotient / divisor magnitude
-    logic [33:0] divisor3_r;      // divide: 3 * divisor magnitude, for the radix-4 digit select
+    // divide: the odd multiples k * divisor (k = 3..15) for the radix-16 digit select, latched
+    // at start; the even ones are shifts of these (2d = d<<1, 6d = 3d<<1, 12d = 3d<<2, ...).
+    logic [33:0] d3_r;
+    logic [34:0] d5_r, d7_r;
+    logic [35:0] d9_r, d11_r, d13_r, d15_r;
     logic [31:0] rem;           // divide: partial remainder
 
-    // One radix-4 restoring-division step (two quotient bits): shift the next two dividend
-    // bits into the partial remainder (r4 = 4*rem + 2 bits < 4*divisor, since rem < divisor),
-    // trial-subtract 1x, 2x and 3x the divisor IN PARALLEL, and take the largest multiple that
-    // fits as the quotient digit. Same quotient/remainder as two radix-2 restoring steps
-    // (restoring division is unique), but one subtract deep instead of two chained ones,
-    // whose first sign bit would gate the second. Returns {rem', quot'}.
-    function automatic [63:0] div_step4(input [31:0] r, input [31:0] q, input [31:0] d,
-                                        input [33:0] d3);
-        logic [33:0] r4;
-        logic [34:0] t1, t2, t3;
-        r4 = {r, q[31:30]};
-        t1 = {1'b0, r4} - {3'b0, d};
-        t2 = {1'b0, r4} - {2'b0, d, 1'b0};
-        t3 = {1'b0, r4} - {1'b0, d3};
-        if      (~t3[34]) div_step4 = {t3[31:0], q[29:0], 2'd3};
-        else if (~t2[34]) div_step4 = {t2[31:0], q[29:0], 2'd2};
-        else if (~t1[34]) div_step4 = {t1[31:0], q[29:0], 2'd1};
-        else              div_step4 = {r4[31:0], q[29:0], 2'd0};
+    // One radix-16 restoring-division step (four quotient bits): shift the next four dividend
+    // bits into the partial remainder (r16 = 16*rem + 4 bits < 16*divisor, since rem < divisor),
+    // trial-subtract every multiple 1x..15x of the divisor IN PARALLEL, and take the largest
+    // that fits as the quotient digit. Same quotient/remainder as four radix-2 restoring steps
+    // (restoring division is unique), but one subtract deep instead of four chained ones.
+    // ge[k] = (r16 >= k*d) is monotone in k (a thermometer code), so the digit is the last k
+    // with ge[k] set: sel[k] = ge[k] & ~ge[k+1] is one-hot.
+    logic [15:0][35:0] dmul;      // dmul[k] = k * divisor (36 bits: 15 * (2^32-1) < 2^36)
+    assign dmul[0]  = 36'b0;
+    assign dmul[1]  = {4'b0, divisor_r};
+    assign dmul[2]  = {3'b0, divisor_r, 1'b0};
+    assign dmul[3]  = {2'b0, d3_r};
+    assign dmul[4]  = {2'b0, divisor_r, 2'b0};
+    assign dmul[5]  = {1'b0, d5_r};
+    assign dmul[6]  = {1'b0, d3_r, 1'b0};
+    assign dmul[7]  = {1'b0, d7_r};
+    assign dmul[8]  = {1'b0, divisor_r, 3'b0};
+    assign dmul[9]  = d9_r;
+    assign dmul[10] = {d5_r, 1'b0};
+    assign dmul[11] = d11_r;
+    assign dmul[12] = {d3_r, 2'b0};
+    assign dmul[13] = d13_r;
+    assign dmul[14] = {d7_r, 1'b0};
+    assign dmul[15] = d15_r;
+
+    logic [35:0] r16;
+    logic [16:0] div_ge;     // div_ge[k] = r16 >= k*d; [0] = 1, [16] = 0 (sentinels)
+    logic [15:0] div_sel;    // one-hot: the digit
+    logic [35:0] div_m;      // the selected multiple, digit * d
+    logic [31:0] div_rem_n;  // r16 - digit * d  (< d)
+    logic [3:0]  div_digit;
+    assign r16 = {rem, quot[31:28]};
+    // 15 magnitude compares (carry-out only: far cheaper than 15 full subtracts), then ONE
+    // subtract of the selected multiple. The one-hot select is an AND-OR with balanced
+    // OR-reductions (an if-chain over k would map to 16 muxes in series).
+    always_comb begin
+        logic [15:0] col;
+        div_ge[0]  = 1'b1;
+        div_ge[16] = 1'b0;
+        for (int k = 1; k < 16; k++) div_ge[k] = (r16 >= dmul[k]);
+        for (int k = 0; k < 16; k++) div_sel[k] = div_ge[k] & ~div_ge[k+1];
+        for (int j = 0; j < 36; j++) begin
+            for (int k = 0; k < 16; k++) col[k] = dmul[k][j];
+            div_m[j] = |(div_sel & col);
+        end
+        div_digit[0] = |(div_sel & 16'hAAAA);
+        div_digit[1] = |(div_sel & 16'hCCCC);
+        div_digit[2] = |(div_sel & 16'hF0F0);
+        div_digit[3] = |(div_sel & 16'hFF00);
+    end
+    assign div_rem_n = r16[31:0] - div_m[31:0];   // exact: the true difference is < d < 2^32
+
+    // 3-operand add via one carry-save level, for the latch-time multiples (not two chained adds).
+    // The carry vector's top bit is dropped: every use sums to < 2^36, so it is always 0.
+    function automatic [35:0] add3(input [35:0] x, input [35:0] y, input [35:0] z);
+        logic [35:0] mj;
+        mj   = (x & y) | (x & z) | (y & z);
+        add3 = (x ^ y ^ z) + {mj[34:0], 1'b0};
     endfunction
 
     // One carry-save shift-add multiply step. pp = the multiplicand if the current multiplier
@@ -109,11 +154,9 @@ module muldiv_unit (
         mul_csa_step = {1'b0, s2[31:1], c2, s2[0], lo[31:1]};
     endfunction
 
-    // Per cycle: one radix-4 divide step, or MUL_STEPS chained carry-save multiply steps
+    // Per cycle: one radix-16 divide step, or MUL_STEPS chained carry-save multiply steps
     // (each only 3:2-compressor deep, since no carry propagates).
-    logic [63:0] div_2;
     logic [95:0] mul_n;
-    assign div_2 = div_step4(rem, quot, divisor_r, divisor3_r);
     always_comb begin
         mul_n = {hi_s, hi_c, prod_lo};
         for (int k = 0; k < MUL_STEPS; k++)
@@ -145,7 +188,13 @@ module muldiv_unit (
             rem           <= 32'b0;
             quot          <= mag_a;                   // dividend magnitude
             divisor_r     <= mag_b;
-            divisor3_r    <= {2'b0, mag_b} + {1'b0, mag_b, 1'b0};
+            d3_r          <= {2'b0, mag_b} + {1'b0, mag_b, 1'b0};
+            d5_r          <= {3'b0, mag_b} + {1'b0, mag_b, 2'b0};
+            d7_r          <= {mag_b, 3'b0} - {3'b0, mag_b};
+            d9_r          <= {4'b0, mag_b} + {1'b0, mag_b, 3'b0};
+            d11_r         <= add3({1'b0, mag_b, 3'b0}, {3'b0, mag_b, 1'b0}, {4'b0, mag_b});
+            d13_r         <= add3({1'b0, mag_b, 3'b0}, {2'b0, mag_b, 2'b0}, {4'b0, mag_b});
+            d15_r         <= {mag_b, 4'b0} - {4'b0, mag_b};
         end else if (running) begin
             if (counter == last_iter) begin
                 running <= 1'b0;
@@ -153,8 +202,8 @@ module muldiv_unit (
             end else begin
                 counter <= counter + 6'd1;
                 if (is_div_r) begin
-                    rem  <= div_2[63:32];
-                    quot <= div_2[31:0];
+                    rem  <= div_rem_n;
+                    quot <= {quot[27:0], div_digit};
                 end else begin
                     hi_s    <= mul_n[95:64];
                     hi_c    <= mul_n[63:32];
@@ -185,9 +234,9 @@ module muldiv_unit (
 
     // SVA: constant time. A shadow counter, independent of counter/last_iter, measures each
     // operation from its start cycle to its valid cycle (inclusive). It must equal the
-    // documented per-opcode latency, MUL* 6 and DIV*/REM* 18, for every operand, so any early
+    // documented per-opcode latency, MUL* 6 and DIV*/REM* 10, for every operand, so any early
     // termination or operand-dependent path added later trips this, not just the tests.
-    localparam int LAT_MUL = 6, LAT_DIV = 18;
+    localparam int LAT_MUL = 6, LAT_DIV = 10;
     logic [5:0] lat_cycles;   // cycles since the start cycle (1 on the first busy cycle)
     logic       lat_div;      // op class from the opcode bits at start
     always_ff @(posedge clk) begin

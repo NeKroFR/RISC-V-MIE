@@ -27,7 +27,7 @@ default area-oriented script and are kept for continuity (they wobble by ±2).
 | mtval (ks-fast) | 82 | 37 |
 | Leaf `make synth`: pmp_unit / muldiv_unit | 48 / 121 | 40 / 69 |
 | QARMA engine per-cycle depth (ks-fast) | 21 | 37 |
-| M-ext engine per-cycle depth (ks-fast): multiply / divide | 13–16 | 24–25 / 28 |
+| M-ext engine per-cycle depth (ks-fast): multiply / divide | 13–16 | 24–25 / 33 |
 
 ### Latency per op (`make opbench`)
 
@@ -36,7 +36,7 @@ default area-oriented script and are kept for continuity (they wobble by ±2).
 | ALU / load / store (any security config), IRG/STG/LDG | 1 | 1 |
 | PACIA/PACDA/AUTIA/AUTDA | 15 | **7** |
 | MUL/MULH/MULHSU/MULHU (every operand) | 34 | **6** |
-| DIV/DIVU/REM/REMU (every operand, incl. ÷0 and INT_MIN/−1) | 34 | **18** |
+| DIV/DIVU/REM/REMU (every operand, incl. ÷0 and INT_MIN/−1) | 34 | **10** |
 | trap entry, MRET, genter, gexit, gret | 1 | 1 |
 
 Latency depends only on the opcode (public), never on operand values: no early termination.
@@ -155,8 +155,7 @@ whole pass from `01f8d93` to `daada16`:
    to speed up at once. The MTE read is a 4096-entry mux tree (log depth already); a
    sum-addressed PMP/KTRR match (compare rs1 + imm against the bounds without waiting for the
    add) would need the MTE side too.
-2. **Divide** (18 cycles): an SRT radix-4 divider with a carry-save remainder could do 2–3 digits
-   per cycle (≈ 8–10 cycles), with a correction step in the result cycle. Constant time is easy
-   to keep; the correction and digit selection are the risk. Few divides in the bench.
+2. ~~**Divide**~~ done (C15): radix-16 restoring, 18 → 10 cycles. SRT was the alternative; with its
+   normalisation and correction cycles it would have landed at ~14-16 cycles.
 3. **PMP match depth** (~15 levels after the address): only pays together with MTE and KTRR
    (item 1); the fused-compare route (C9) did not pay on its own.
