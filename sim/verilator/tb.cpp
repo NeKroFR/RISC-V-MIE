@@ -19,7 +19,7 @@ void enableRawMode() {
 }
 
 extern "C" int dpi_getchar() {
-    char c;
+    unsigned char c;           // unsigned: byte 0xFF must not come back as -1 ("no input")
     if (read(STDIN_FILENO, &c, 1) > 0)
         return c;
     return -1;
