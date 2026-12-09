@@ -9,3 +9,4 @@ programs/riscv-tests/build/
 .synth_top/
 .synth_eq/
 .equiv-fail.log
+.synth_eqst/

@@ -13,6 +13,7 @@ help:
 	@echo "  opbench       Per-op-class latency in cycles (PAC, MUL/DIV, traps, GXF, MTE)"
 	@echo "  profile       Cycle breakdown per program (stalls, traps, loads/stores)"
 	@echo "  equiv         Formal equivalence of the working-tree core vs REF (default HEAD)"
+	@echo "  equiv-selftest Check that make equiv rejects known-bad mutants (several min)"
 	@echo "  clean         Remove build artifacts (hex, sim model, .synth_work)"
 	@echo "  help          Show this list"
 	@echo ""
@@ -63,10 +64,14 @@ profile:
 equiv:
 	@bash scripts/equiv.sh $(or $(REF),HEAD)
 
+# Self-test of the equivalence checker: known-bad mutants of REF (default HEAD) must be rejected.
+equiv-selftest:
+	@bash scripts/equiv_selftest.sh $(or $(REF),HEAD)
+
 clean:
 	cd $(PROGRAM) && make clean
 	rm -f imem.hex dmem.hex
 	rm -rf .synth_work .synth_top
 	cd sim/verilator && make clean
 
-.PHONY: all help build-program sim test bench bench-regen synth synth-top opbench profile equiv clean
+.PHONY: all help build-program sim test bench bench-regen synth synth-top opbench profile equiv equiv-selftest clean
