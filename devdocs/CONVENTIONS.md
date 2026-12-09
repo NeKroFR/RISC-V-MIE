@@ -39,7 +39,7 @@ Planned allocations (contiguous from `0x7CB`):
 | 0x7D6 | gxf_cause | 6 | guarded exception cause (HW-written, SW read-only) |
 | 0x7D7 | gxf_tval | 6 | guarded exception value (HW-written, SW read-only) |
 
-`0x7D4–0x7D7` are guarded-only (access from `G=0` after PROTECT is illegal). Free custom-RW
+`0x7D2` (`gxf_ret`) and `0x7D4–0x7D7` are guarded-only (access from `G=0` after PROTECT is illegal). Free custom-RW
 now starts at `0x7D8`.
 
 ## Trap causes

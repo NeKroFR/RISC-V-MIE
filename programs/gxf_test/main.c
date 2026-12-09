@@ -240,6 +240,15 @@ int main() {
     __asm__ volatile(".insn r 0x5B, 0, 2, x0, x0, x0\n" ::: "memory");
     check("mcause=2", TRAP_MCAUSE, 2);
 
+    // [10] gxf_ret (genter's saved return PC + priv) is guarded-only after PROTECT: a plain
+    // M-mode read is illegal and leaks nothing (rd keeps its old value).
+    print("[10] plain M-mode read of gxf_ret after PROTECT -> cause 2... ");
+    uint32_t leak = 0x5EED5EEDu;
+    TRAP_MCAUSE = 0;
+    __asm__ volatile("csrr %0, 0x7D2" : "+r"(leak) :: "memory");
+    check("mcause=2", TRAP_MCAUSE, 2);
+    check("rd not written", leak, 0x5EED5EEDu);
+
     print("\n");
     print_hex(pass_count);
     print(" passed, ");

@@ -73,6 +73,10 @@ package mie_pkg;
              || (addr == CSR_MTE_SEED)
              || (addr == CSR_APRR)
              || (addr == CSR_SPRR)
+             // gxf_ret holds genter's saved return PC + priv. It has no software write path,
+             // and after PROTECT plain M-mode can't read it either: the guarded call site is
+             // not leaked to the kernel. (genter/gexit use it in hardware, not through a CSR op.)
+             || (addr == CSR_GXF_RET)
              || (addr >= CSR_GXF_TVEC && addr <= CSR_GXF_TVAL); // guarded trap CSRs (Phase 6)
     endfunction
 
