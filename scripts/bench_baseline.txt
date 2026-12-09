@@ -5,13 +5,13 @@ emte_test 3421
 emte_uaf 3047
 gxf_ppl 3458
 gxf_resume_test 1310
-gxf_test 7024
+gxf_test 7591
 ktrr_test 4213
 misalign_test 1879
 mte_tag0_evade 1898
 mte_test 3689
 mte_uaf 3442
-mul_test 8302
+mul_test 8262
 pac_test 2975
 pmp_test 3752
 priv_test 2011
