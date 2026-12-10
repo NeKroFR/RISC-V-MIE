@@ -136,9 +136,6 @@ module muldiv_unit (
     end
     assign div_rem_n = r16[31:0] - div_m[31:0];   // exact: the true difference is < d < 2^32
 
-    // 3-operand add via one carry-save level, for the latch-time multiples (not two chained adds).
-    // The carry vector's top bit is dropped. It is always 0: no input has bit 35 set (in fact the
-    // carries above bit 33 are all 0 for both uses, 11d and 13d).
     // The first digit, in the start cycle: the remainder is 0 there, so r16 is the top nibble of
     // |a| and the digit can only be nonzero for |b| < 16. Both come straight from a and b, not
     // through the 32-bit negates (-x = ~x + 1: the carry reaches bit 28 only if x[27:0] == 0).
@@ -165,6 +162,9 @@ module muldiv_unit (
     assign div_d0 = div_bsmall ? d0_ent[7:4] : 4'd0;
     assign div_r0 = div_bsmall ? d0_ent[3:0] : div_na;
 
+    // 3-operand add via one carry-save level, for the latch-time multiples (not two chained adds).
+    // The carry vector's top bit is dropped. It is always 0: no input has bit 35 set (in fact the
+    // carries above bit 33 are all 0 for both uses, 11d and 13d).
     function automatic [35:0] add3(input [35:0] x, input [35:0] y, input [35:0] z);
         logic [35:0] mj;
         mj   = (x & y) | (x & z) | (y & z);

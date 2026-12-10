@@ -13,7 +13,7 @@
 #define MULLAT 2
 #endif
 #ifndef DIVLAT
-#define DIVLAT 10
+#define DIVLAT 9
 #endif
 
 static Vmuldiv_unit* m;
@@ -141,6 +141,19 @@ int main(int argc, char** argv) {
         run_op(4, a, d, true); run_op(6, a, d, true);
     }
     printf("digit-targeted ops: %llu  errs=%llu\n", (unsigned long long)(nops - c0), (unsigned long long)nerr);
+
+    // 3b. first digit: the start cycle divides the top nibble of |a| by |b| < 16 from a table.
+    // Every top nibble x low-bit patterns x every divisor in [-20, 20] and the nibble edges.
+    c0 = nops;
+    std::vector<uint32_t> D;
+    for (int32_t d = -20; d <= 20; d++) D.push_back((uint32_t)d);
+    for (uint32_t d : {0x10u, 0x1Fu, 0xFFFFFFF0u, 0xFFFFFFEFu, 0x8000000Fu, 0x80000000u, 0x7FFFFFFFu})
+        D.push_back(d);
+    for (uint32_t hi = 0; hi < 16; hi++)
+        for (uint32_t lo : {0x0u, 0x1u, 0x7FFFFFFu, 0xFFFFFFFu, 0x8000000u, 0x5A5A5A5u})
+            for (uint32_t d : D)
+                for (int op = 4; op < 8; op++) run_op(op, (hi << 28) | lo, d, (rng() & 1));
+    printf("first-digit ops: %llu  errs=%llu\n", (unsigned long long)(nops - c0), (unsigned long long)nerr);
 
     // 4. random ops (uniform + log-width), with resets mid-op
     c0 = nops; uint64_t nresets = 0;

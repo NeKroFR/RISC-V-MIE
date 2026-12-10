@@ -15,7 +15,7 @@ made iterative — see below), B5 (`tag_ram` power-on init), T3 (combined-fault 
 B3 (critical path): RV32M moved off the single-cycle path into the iterative `muldiv_unit`.
 Perf pass (2026-12-08/09, `devdocs/perf/REPORT.md`): whole-core critical path 82 -> 40 levels
 (ks-fast; 78 -> 40 balanced), the security stack now costs +3..5 levels on it (was +28); PAC
-15 -> 7 cycles, MUL 34 -> 6, DIV 34 -> 10 (latency opcode-only, constant-time). `make equiv`
+15 -> 7 cycles, MUL 34 -> 2, DIV 34 -> 9 (latency opcode-only, constant-time). `make equiv`
 (formal equivalence, black boxes cut into shared free inputs since 7cafb5a) gates every
 combinational restructure. Note: `make synth`'s default abc inflates adders ~4x; use
 `make synth-top` (ks-fast and ks-bal) for timing decisions.

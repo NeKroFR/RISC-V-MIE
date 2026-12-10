@@ -44,10 +44,11 @@ Latency depends only on the opcode (public), never on operand values: no early t
 ### Cycles per program (`make bench`)
 
 The bench is UART-print-bound (CPI 1.00 outside PAC/M-ext stalls), so only the programs that
-execute PAC/M-ops moved: pac_test 3013 → 2925 (−2.9%), mul_test 8494 → 8249 (−2.9%),
-stall_trap_test 1995 → 1987. aprr_test grew 3872 → 5525 because it now runs two more test
-cases (below), not from a slowdown. `scripts/bench_baseline.txt` was regenerated after each
-change that moved a count, each time logged in STATE.md (user-approved).
+execute PAC/M-ops moved: pac_test 3013 → 2925 (−2.9%) and stall_trap_test 1995 → 1987 at
+C10, mul_test 8494 → 8249 (−2.9%) by C18. Counts also grew for reasons outside perf: aprr_test
+runs two more test cases (below), and every program got the startup `.sbss` zeroing and
+reserved test words (`00e3198`, `997ed9b`). `scripts/bench_baseline.txt` was regenerated after
+each change that moved a count, each time logged in STATE.md (user-approved).
 
 ## Landed
 
@@ -87,9 +88,10 @@ the address on non-memory cycles, where it is a don't-care; the proof covers an 
 them (`NOMATCH`). Timing changes (C3, C4, C7, C10) were checked bit-identical by differential
 simulation against the previous engine (QARMA 20,000 vectors + KAT; M-ext 200,000 ops incl.
 edge operands), with constant latency. C15 to C18 were checked against a C model of RV32M
-(5.5M ops: exhaustive small operands, all pairs of 217 edge values, random, resets mid-op, exact
-latency on every op), on the RTL and on the yosys gate netlist. They change only
-`muldiv_unit.sv`, ports unchanged.
+(3.5M to 5.5M ops each: exhaustive small operands, all pairs of 217 edge values, random, resets
+mid-op, exact latency on every op), on the RTL and on yosys gate netlists (2.8M to 4.0M ops).
+They change only `muldiv_unit.sv`, ports unchanged. That test now runs in `make test`
+(`sim/verilator/muldiv/`).
 
 ## The `make equiv` soundness bug (found and fixed 2026-12-09)
 
