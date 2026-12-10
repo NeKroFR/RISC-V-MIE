@@ -25,9 +25,9 @@ default area-oriented script and are kept for continuity (they wobble by ±2).
 | Data address ready (ks-fast) | 34 | 19 |
 | pc_next → PC (ks-fast) | 74 | 37 |
 | mtval (ks-fast) | 82 | 37 |
-| Leaf `make synth`: pmp_unit / muldiv_unit (ripple adders) | 48 / 121 | 40 / 125 |
+| Leaf `make synth`: pmp_unit / muldiv_unit (ripple adders) | 48 / 121 | 40 / 100 |
 | QARMA engine per-cycle depth (ks-fast) | 21 | 37 |
-| M-ext engine per-cycle depth (ks-fast): multiply tree / divide | 13–16 | 24 / 33 |
+| M-ext per-cycle depth (ks-fast): multiply tree (from the regfile) / divide | 13–16 | 35 / 33 |
 
 ### Latency per op (`make opbench`)
 
@@ -35,7 +35,7 @@ default area-oriented script and are kept for continuity (they wobble by ±2).
 |---|---:|---:|
 | ALU / load / store (any security config), IRG/STG/LDG | 1 | 1 |
 | PACIA/PACDA/AUTIA/AUTDA | 15 | **7** |
-| MUL/MULH/MULHSU/MULHU (every operand) | 34 | **3** |
+| MUL/MULH/MULHSU/MULHU (every operand) | 34 | **2** |
 | DIV/DIVU/REM/REMU (every operand, incl. ÷0 and INT_MIN/−1) | 34 | **10** |
 | trap entry, MRET, genter, gexit, gret | 1 | 1 |
 
@@ -76,6 +76,7 @@ cases (below), not from a slowdown. PAC/M-ext stall cycles across the suite: 465
 | `daada16` | **C14** explicit per-register CSR write enables, `exc_valid` last: 42 → 40 (ks-bal 41 → 40) |
 | `ee463a5` | **C15** radix-16 divide (15 multiples compared in parallel): DIV 18 → 10 cycles, +6.4k cells |
 | `152a8c5` | **C16** Wallace-tree multiply: MUL 6 → 3 cycles, +5.9k cells (muldiv 9.5k → 15.4k), path unchanged (40 / ks-bal 40) |
+| (this) | **C17** multiply tree moved into the issue cycle, signed (Baugh-Wooley) partial products: MUL 3 → 2 cycles, area ~same (15.6k), path unchanged (40 / ks-bal 40) |
 
 **How each change was verified.** Combinational restructures (C1, C2, C5, C6, C8, C11–C14) are
 proven equivalent to their parent by `make equiv` (every register and output; fault priority
@@ -84,7 +85,7 @@ the address on non-memory cycles, where it is a don't-care; the proof covers an 
 : alu` variant, plus an SVA. C8/C13 change internal wires only on cycles where nothing reads
 them (`NOMATCH`). Timing changes (C3, C4, C7, C10) were checked bit-identical by differential
 simulation against the previous engine (QARMA 20,000 vectors + KAT; M-ext 200,000 ops incl.
-edge operands), with constant latency. C15 and C16 were checked against a C model of RV32M
+edge operands), with constant latency. C15, C16 and C17 were checked against a C model of RV32M
 (5.5M ops: exhaustive small operands, all pairs of 217 edge values, random, resets mid-op, exact
 latency on every op), on the RTL and on the yosys gate netlist. They change only
 `muldiv_unit.sv`, ports unchanged.
@@ -160,8 +161,9 @@ whole pass from `01f8d93` to `daada16`:
    rewriting the most security-critical logic; a precomputed MTE tag check made it worse (41).
 2. ~~**Divide**~~ done (C15): radix-16 restoring, 18 → 10 cycles. SRT was the alternative; with its
    normalisation and correction cycles it would have landed at ~14-16 cycles.
-   ~~**Multiply**~~ done (C16): Wallace tree, 6 → 3 cycles. Two cycles (tree + add in one) came to
-   50 levels. Radix-4 Booth would halve the tree's area (17 partial products) at the same depth,
-   if area ever matters.
+   ~~**Multiply**~~ done (C16, C17): Wallace tree, 6 → 2 cycles. The tree runs in the issue cycle
+   straight from the regfile (35 levels; signed partial products, so no negate first) and the
+   next cycle adds. One cycle is out of reach: tree and add together came to 50 levels.
+   Radix-4 Booth would halve the tree's area (17 partial products), if area ever matters.
 3. Nothing ranked left on depth: the path is a plateau at `exc_valid` + 2..4 on many endpoints,
    and the address-side ceiling is 38 (item 1).

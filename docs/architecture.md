@@ -21,7 +21,7 @@ nothing commits and the core traps.
 | Extension | Instructions |
 |-----------|-------------|
 | RV32I | ADD, SUB, AND, OR, XOR, SLL, SRL, SRA, SLT, SLTU + immediate forms, LB/H/W/BU/HU, SB/H/W, BEQ/NE/LT/GE/LTU/GEU, JAL, JALR, LUI, AUIPC, ECALL, EBREAK, FENCE (no-op), MRET |
-| RV32M | MUL, MULH, MULHSU, MULHU (3 cycles), DIV, DIVU, REM, REMU (10 cycles) |
+| RV32M | MUL, MULH, MULHSU, MULHU (2 cycles), DIV, DIVU, REM, REMU (10 cycles) |
 | Zicsr | CSRRW, CSRRS, CSRRC, CSRRWI, CSRRSI, CSRRCI |
 | custom-0 (PAC) | PACIA, PACDA, AUTIA, AUTDA |
 | custom-1 (MTE) | IRG, STG, LDG |
@@ -435,14 +435,16 @@ stall = (is_pac & ~qarma_valid) | (is_muldiv & ~muldiv_valid)
 
 ![Timing](./img/timing.svg)
 
-Each unit latches its operands on `start`, then raises `valid` for one cycle and the
-instruction retires. The latency depends only on the opcode, never on the operands, including
-divide by zero and overflow (no early exit). So there's no timing side channel.
+Each unit latches on `start` (its operands; the multiply, its reduced tree), then raises
+`valid` for one cycle and the instruction retires. The latency depends only on the opcode, never
+on the operands, including divide by zero and overflow (no early exit). So there's no timing
+side channel.
 
-- **Multiply:** all 32 partial products at once. A Wallace tree of 3:2 compressors (8 levels,
-  no carry chain) squeezes them into two 64-bit words, which are latched. The next cycle folds
-  in the sign (`-(s + c) = ~s + ~c + 2`) and does the one real add. Tree and add together
-  didn't fit in one cycle (50 levels against the core's 40).
+- **Multiply:** all 33 partial products at once, straight from `rs1` and `rs2` in the issue
+  cycle. They are signed (Baugh-Wooley: a sign bit's products go in inverted, plus one
+  constant), so nothing is negated first. A Wallace tree of 3:2 compressors (8 levels, no
+  carry chain) squeezes them into two 64-bit words, which are latched. The next cycle does the
+  one real add. Tree and add together didn't fit in one cycle (50 levels against the core's 40).
 - **Divide:** radix 16, one quotient digit (4 bits) per cycle. All 15 multiples of the divisor
   are compared in parallel and the largest that fits is subtracted. The odd multiples are
   computed once at the start.

@@ -233,8 +233,8 @@ def timing():
     rows = [
         ("PAC / AUT", "7 cycles", ["W + 1", "2, 3", "4, 5", "6, 7", "8, 9", "10, 11", "12, 13 + W"],
          ["mux"] + ["tag"] * 5 + ["ok"]),
-        ("MUL*", "3 cycles", ["latch", "tree", "add"],
-         ["mux", "rw", "ok"]),
+        ("MUL*", "2 cycles", ["tree", "add"],
+         ["mux", "ok"]),
         ("DIV* / REM*", "10 cycles", ["latch"] + ["4 bits"] * 8 + ["fix sign"],
          ["mux"] + ["rw"] * 8 + ["ok"]),
     ]
@@ -253,7 +253,8 @@ def timing():
         by = y + ch + 7
         s.parts.append(f'<rect x="{cx + 2}" y="{by}" width="{(n - 1) * cw - 4}" height="6" rx="3" '
                        f'fill="#fca5a5"/>')
-        s.text(cx + (n - 1) * cw / 2, by + 20, "stall: PC and writes held", size=11.5, color="#991b1b")
+        stall = "stall: PC and writes held" if n > 2 else "stall"
+        s.text(cx + (n - 1) * cw / 2, by + 20, stall, size=11.5, color="#991b1b")
         s.text(cx + (n - 1) * cw + cw / 2, by + 20, "retire", size=11.5, color="#166534", bold=True)
         y += ch + 50
     s.text(lx, y + 4, "PAC: 13 QARMA steps, two per cycle (W = whitening). Latency never depends on the operands.",

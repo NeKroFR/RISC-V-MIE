@@ -8,11 +8,11 @@
 // Divide: 32 restoring-division steps, four per cycle (perf C15: one radix-16 step with all 15
 // trial subtracts 1x..15x in parallel; C4 was radix-4), 8 iterations: 10 cycles including the
 // latch and result cycles.
-// Multiply: 3 cycles (perf C16; was 6). The start cycle latches the operand magnitudes; the
-// next forms all 32 partial products and reduces them with a Wallace tree of 3:2 compressors
-// (8 levels, no carry propagation) to two 64-bit words, latched in carry-save form; the result
-// cycle folds the sign in and does the one real 64-bit add. (Tree and add in one cycle came to
-// 50 levels against the core's 40.)
+// Multiply: 2 cycles (perf C17; C16 made it 3, was 6). The start cycle forms all 33 signed
+// partial products straight from rs1/rs2 (Baugh-Wooley, so no negate first) and reduces them
+// with a Wallace tree of 3:2 compressors (8 levels, no carry propagation) to two 64-bit words,
+// latched in carry-save form; the result cycle does the one 64-bit add. (Tree and add in one
+// cycle came to 50 levels against the core's 40.)
 // Latency depends only on the opcode (public), never on operand values -- including
 // div-by-zero and overflow: no early termination, so no operand-dependent timing channel.
 //
@@ -31,7 +31,7 @@ module muldiv_unit (
 );
 
     localparam int DIV_ITER  = 8;   // radix-16 division iterations (4 quotient bits each)
-    localparam int MUL_ITER  = 1;   // multiply: one tree cycle, then the result cycle
+    localparam int MUL_ITER  = 0;   // multiply: one tree cycle, then the result cycle
 
     // --- Operand analysis (combinational, valid on the start cycle) -------------------
     logic is_div, signed_div;
@@ -67,12 +67,11 @@ module muldiv_unit (
     // --- Sequential state ------------------------------------------------------------
     logic [5:0]  counter;
     logic        running;
-    logic        is_div_r, hi_r, op1_r, prod_neg_r, neg_q_r, neg_r_r, special_r;
+    logic        is_div_r, hi_r, op1_r, neg_q_r, neg_r_r, special_r;
     logic [31:0] special_val_r;
 
     // Multiply: the operand magnitudes, latched at start (sign fixed up at the end), and the
     // product in carry-save form (prod = ms + mc mod 2^64) after the tree cycle.
-    logic [31:0] mplier, mcand;
     logic [63:0] ms, mc;
     logic [31:0] quot, divisor_r; // divide: quotient / divisor magnitude
     // divide: the odd multiples k * divisor (k = 3..15) for the radix-16 digit select, latched
@@ -145,13 +144,14 @@ module muldiv_unit (
         add3 = (x ^ y ^ z) + {mj[34:0], 1'b0};
     endfunction
 
-    // --- Multiply: Wallace tree over the 32 partial products -------------------------
-    // pp[k] = mcand * mplier[k] * 2^k. Each level groups the operands in threes and replaces
-    // every group with a 3:2 compressor's sum and (shifted) carry, which keeps the total
-    // exactly (mod 2^64, and the product is < 2^64): 32 -> 22 -> 15 -> 10 -> 7 -> 5 -> 4 -> 3 -> 2.
+    // --- Multiply: Wallace tree over the 33 partial products -------------------------
+    // Rows 0..31 are a * b[k] * 2^k, row 32 is the -2^32 weight of b's sign (see below). Each
+    // level groups the operands in threes and replaces every group with a 3:2 compressor's sum
+    // and (shifted) carry, which keeps the total exactly mod 2^64, all the product needs:
+    // 33 -> 22 -> 15 -> 10 -> 7 -> 5 -> 4 -> 3 -> 2.
     // All levels live in one flat vector (older yosys can't parse packed 2-D arrays); level l
     // starts at operand index tree_off(l).
-    localparam int NPP = 32, NLVL = 8;
+    localparam int NPP = 33, NLVL = 8;
     function automatic int tree_n(input int l);     // operands at level l
         int n;
         n = NPP;
@@ -167,9 +167,19 @@ module muldiv_unit (
     localparam int TREE_OPS = tree_off(NLVL) + 2;   // all levels, the final two words last
 
     logic [64*TREE_OPS-1:0] tv /*verilator split_var*/;  // split_var: levels only look loop-like
+    // Signed partial products, modified Baugh-Wooley: a and b as 33-bit two's complement
+    // (bit 32 = the sign if the op treats it as signed, else 0). A product bit that pairs a
+    // sign bit with a plain bit has weight -2^i: it goes in inverted, and the constants this
+    // leaves sum to 2^33 + 2^65 = 2^33 mod 2^64 (a free bit of row 0). The sign x sign term
+    // lands at 2^64 and drops out.
+    logic mul_as, mul_bs;
+    assign mul_as = mul_a_signed & a[31];
+    assign mul_bs = mul_b_signed & b[31];
+    assign tv[64*32 +: 64] = {~(a & {32{mul_bs}}), 32'b0};
+
     generate
-        for (genvar k = 0; k < NPP; k++) begin : g_pp
-            assign tv[64*k +: 64] = {32'b0, mcand & {32{mplier[k]}}} << k;
+        for (genvar k = 0; k < 32; k++) begin : g_pp
+            assign tv[64*k +: 64] = {30'b0, k == 0, ~(mul_as & b[k]), a & {32{b[k]}}} << k;
         end
         for (genvar l = 0; l < NLVL; l++) begin : g_lvl
             localparam int N = tree_n(l), O = tree_off(l), O2 = tree_off(l + 1);
@@ -192,13 +202,6 @@ module muldiv_unit (
 
     // Result cycle. Sign: -(s + c) = ~s + ~c + 2 (mod 2^64), so the negate costs one XOR and
     // one 3:2 compressor level, not a second carry chain after the add.
-    logic [63:0] ns, nc, two, fx, fy;
-    assign ns  = ms ^ {64{prod_neg_r}};
-    assign nc  = mc ^ {64{prod_neg_r}};
-    assign two = {62'b0, prod_neg_r, 1'b0};
-    assign fx  = ns ^ nc ^ two;
-    assign fy  = ((ns & nc) | (ns & two) | (nc & two)) << 1;
-
     logic [5:0] last_iter;   // the iteration count for the latched op (opcode-only)
     assign last_iter = is_div_r ? DIV_ITER[5:0] : MUL_ITER[5:0];
 
@@ -212,13 +215,12 @@ module muldiv_unit (
             is_div_r      <= is_div;
             hi_r          <= (op[1:0] != 2'b00);      // multiply: take the high word unless MUL
             op1_r         <= op[1];                   // divide: 1 => REM/REMU (remainder)
-            prod_neg_r    <= a_neg_in ^ b_neg_in;
             neg_q_r       <= a_neg_in ^ b_neg_in;     // quotient sign
             neg_r_r       <= a_neg_in;                // remainder takes the dividend's sign
             special_r     <= special;
             special_val_r <= special_val;
-            mplier        <= mag_b;                   // multiplier magnitude
-            mcand         <= mag_a;
+            ms            <= tree_s;                  // multiply: the whole tree, this cycle
+            mc            <= tree_c;
             rem           <= 32'b0;
             quot          <= mag_a;                   // dividend magnitude
             divisor_r     <= mag_b;
@@ -235,13 +237,8 @@ module muldiv_unit (
                 counter <= 6'd0;
             end else begin
                 counter <= counter + 6'd1;
-                if (is_div_r) begin
-                    rem  <= div_rem_n;
-                    quot <= {quot[27:0], div_digit};
-                end else begin          // the multiply's one iteration: latch the tree
-                    ms <= tree_s;
-                    mc <= tree_c;
-                end
+                rem  <= div_rem_n;      // only a divide iterates
+                quot <= {quot[27:0], div_digit};
             end
         end
     end
@@ -249,7 +246,7 @@ module muldiv_unit (
     // --- Result (combinational on the valid cycle) -----------------------------------
     logic [63:0] prod_full;
     logic [31:0] mul_res, q_signed, r_signed, div_res, normal;
-    assign prod_full = fx + fy;       // the one real add (sign already folded in)
+    assign prod_full = ms + mc;       // the one carry-propagate add
     assign mul_res   = hi_r ? prod_full[63:32] : prod_full[31:0];
     assign q_signed  = neg_q_r ? -quot : quot;
     assign r_signed  = neg_r_r ? -rem  : rem;
@@ -266,9 +263,9 @@ module muldiv_unit (
 
     // SVA: constant time. A shadow counter, independent of counter/last_iter, measures each
     // operation from its start cycle to its valid cycle (inclusive). It must equal the
-    // documented per-opcode latency, MUL* 3 and DIV*/REM* 10, for every operand, so any early
+    // documented per-opcode latency, MUL* 2 and DIV*/REM* 10, for every operand, so any early
     // termination or operand-dependent path added later trips this, not just the tests.
-    localparam int LAT_MUL = 3, LAT_DIV = 10;
+    localparam int LAT_MUL = 2, LAT_DIV = 10;
     logic [5:0] lat_cycles;   // cycles since the start cycle (1 on the first busy cycle)
     logic       lat_div;      // op class from the opcode bits at start
     always_ff @(posedge clk) begin
