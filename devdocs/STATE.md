@@ -200,3 +200,4 @@ These have a documented default so the loop never stalls. Flag if a build reveal
 
 (empty — if a session gets stuck, replace this with: the failing task id, the exact
 failure, what was tried, and 1–2 hypotheses. Then stop rather than thrash.)
+- 2026-12-10  **bench baseline regenerated after C16.** Only mul_test moved: 8270 -> 8258 cycles (its 4 MUL ops each take 3 fewer cycles). Every other program is unchanged. Regenerated under the autonomy the user granted for the perf loop.
