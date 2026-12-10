@@ -77,7 +77,7 @@ change that moved a count, each time logged in STATE.md (user-approved).
 | `ee463a5` | **C15** radix-16 divide (15 multiples compared in parallel): DIV 18 → 10 cycles, +6.4k cells |
 | `152a8c5` | **C16** Wallace-tree multiply: MUL 6 → 3 cycles, +5.9k cells (muldiv 9.5k → 15.4k), path unchanged (40 / ks-bal 40) |
 | `c4ea2d2` | **C17** multiply tree moved into the issue cycle, signed (Baugh-Wooley) partial products: MUL 3 → 2 cycles, area ~same (15.6k), path unchanged (40 / ks-bal 40) |
-| (this) | **C18** first divide digit in the start cycle (remainder 0 there: a 4-bit table lookup): DIV 10 → 9 cycles, +0.3k cells, path unchanged (40 / ks-bal 40) |
+| `623ae29` | **C18** first divide digit in the start cycle (remainder 0 there: a 4-bit table lookup): DIV 10 → 9 cycles, +0.3k cells, path unchanged (40 / ks-bal 40) |
 
 **How each change was verified.** Combinational restructures (C1, C2, C5, C6, C8, C11–C14) are
 proven equivalent to their parent by `make equiv` (every register and output; fault priority
