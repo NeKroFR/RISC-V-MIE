@@ -25,7 +25,7 @@ default area-oriented script and are kept for continuity (they wobble by ±2).
 | Data address ready (ks-fast) | 34 | 19 |
 | pc_next → PC (ks-fast) | 74 | 37 |
 | mtval (ks-fast) | 82 | 37 |
-| Leaf `make synth`: pmp_unit / muldiv_unit | 48 / 121 | 40 / 69 |
+| Leaf `make synth`: pmp_unit / muldiv_unit (ripple adders) | 48 / 121 | 40 / 125 |
 | QARMA engine per-cycle depth (ks-fast) | 21 | 37 |
 | M-ext engine per-cycle depth (ks-fast): multiply tree / divide | 13–16 | 24 / 33 |
 
@@ -75,7 +75,7 @@ cases (below), not from a slowdown. PAC/M-ext stall cycles across the suite: 465
 | `33ae772` | bench baseline regenerated after C10 |
 | `daada16` | **C14** explicit per-register CSR write enables, `exc_valid` last: 42 → 40 (ks-bal 41 → 40) |
 | `ee463a5` | **C15** radix-16 divide (15 multiples compared in parallel): DIV 18 → 10 cycles, +6.4k cells |
-| (this) | **C16** Wallace-tree multiply: MUL 6 → 3 cycles, +5.9k cells (muldiv 9.5k → 15.4k), path unchanged (40 / ks-bal 40) |
+| `152a8c5` | **C16** Wallace-tree multiply: MUL 6 → 3 cycles, +5.9k cells (muldiv 9.5k → 15.4k), path unchanged (40 / ks-bal 40) |
 
 **How each change was verified.** Combinational restructures (C1, C2, C5, C6, C8, C11–C14) are
 proven equivalent to their parent by `make equiv` (every register and output; fault priority
@@ -86,8 +86,8 @@ them (`NOMATCH`). Timing changes (C3, C4, C7, C10) were checked bit-identical by
 simulation against the previous engine (QARMA 20,000 vectors + KAT; M-ext 200,000 ops incl.
 edge operands), with constant latency. C15 and C16 were checked against a C model of RV32M
 (5.5M ops: exhaustive small operands, all pairs of 217 edge values, random, resets mid-op, exact
-latency on every op), on the RTL and on the yosys gate netlist; the rest of the core was proven
-unchanged with `muldiv_unit` black-boxed.
+latency on every op), on the RTL and on the yosys gate netlist. They change only
+`muldiv_unit.sv`, ports unchanged.
 
 ## The `make equiv` soundness bug (found and fixed 2026-12-09)
 
