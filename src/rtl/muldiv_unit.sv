@@ -45,8 +45,8 @@ module muldiv_unit (
     assign mul_b_signed = (op == 3'b001);                  // MULH
 
     logic a_neg_in, b_neg_in;
-    assign a_neg_in = is_div ? (signed_div & a[31]) : (mul_a_signed & a[31]);
-    assign b_neg_in = is_div ? (signed_div & b[31]) : (mul_b_signed & b[31]);
+    assign a_neg_in = signed_div & a[31];   // divide only: the multiply's rows are signed
+    assign b_neg_in = signed_div & b[31];
 
     logic [31:0] mag_a, mag_b;
     assign mag_a = a_neg_in ? -a : a;   // magnitude (two's complement negate)
@@ -70,8 +70,7 @@ module muldiv_unit (
     logic        is_div_r, hi_r, op1_r, neg_q_r, neg_r_r, special_r;
     logic [31:0] special_val_r;
 
-    // Multiply: the operand magnitudes, latched at start (sign fixed up at the end), and the
-    // product in carry-save form (prod = ms + mc mod 2^64) after the tree cycle.
+    // Multiply: the product in carry-save form (prod = ms + mc mod 2^64), latched at start.
     logic [63:0] ms, mc;
     logic [31:0] quot, divisor_r; // divide: quotient / divisor magnitude
     // divide: the odd multiples k * divisor (k = 3..15) for the radix-16 digit select, latched
@@ -145,7 +144,8 @@ module muldiv_unit (
     endfunction
 
     // --- Multiply: Wallace tree over the 33 partial products -------------------------
-    // Rows 0..31 are a * b[k] * 2^k, row 32 is the -2^32 weight of b's sign (see below). Each
+    // Rows 0..31 are a * b[k] * 2^k plus one inverted sign bit, row 32 is the -2^32 weight of
+    // b's sign, and row 0 also carries the constant 2^33 (Baugh-Wooley, see below). Each
     // level groups the operands in threes and replaces every group with a 3:2 compressor's sum
     // and (shifted) carry, which keeps the total exactly mod 2^64, all the product needs:
     // 33 -> 22 -> 15 -> 10 -> 7 -> 5 -> 4 -> 3 -> 2.
@@ -200,8 +200,6 @@ module muldiv_unit (
     assign tree_s = tv[64*TREE_OUT       +: 64];
     assign tree_c = tv[64*(TREE_OUT + 1) +: 64];
 
-    // Result cycle. Sign: -(s + c) = ~s + ~c + 2 (mod 2^64), so the negate costs one XOR and
-    // one 3:2 compressor level, not a second carry chain after the add.
     logic [5:0] last_iter;   // the iteration count for the latched op (opcode-only)
     assign last_iter = is_div_r ? DIV_ITER[5:0] : MUL_ITER[5:0];
 

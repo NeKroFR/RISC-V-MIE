@@ -39,10 +39,11 @@ fi
 
 if [ -z "$ONLY" ] || [ "$ONLY" = "muldiv_ref" ]; then
     echo "== muldiv vs C model =="
-    if make -C "$ROOT/sim/verilator/muldiv" run >/dev/null 2>&1; then
+    if md_out="$(make -C "$ROOT/sim/verilator/muldiv" run 2>&1)"; then
         printf "  %-20s PASS\n" "muldiv_ref"; pass=$((pass+1))
     else
         printf "  %-20s FAIL\n" "muldiv_ref"; fail=$((fail+1)); failed_list="$failed_list muldiv_ref"
+        printf '%s\n' "$md_out" | grep -E "FAIL|errs=|Error|Assertion" | head -20 | sed 's/^/      /'
     fi
 fi
 

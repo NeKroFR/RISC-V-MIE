@@ -1,8 +1,8 @@
 # Performance report (2026-12-08 / 09)
 
 Baseline: `devdocs/perf/BASELINE.md` (commit `01f8d93`). Goal: faster without weakening any
-MIE primitive. Every change below kept `make test` green (21 programs + QARMA KAT + 49/49
-upstream riscv-tests, SVAs on), had no `make bench` regression, and did not lengthen the
+MIE primitive. Every change below kept `make test` green (now 22 programs + QARMA KAT + the
+muldiv C-model test + 49/49 upstream riscv-tests, SVAs on), had no `make bench` regression, and did not lengthen the
 whole-core critical path on the two structural metrics (ks-fast, ks-bal).
 
 ## Before / after
@@ -25,7 +25,7 @@ default area-oriented script and are kept for continuity (they wobble by ±2).
 | Data address ready (ks-fast) | 34 | 19 |
 | pc_next → PC (ks-fast) | 74 | 37 |
 | mtval (ks-fast) | 82 | 37 |
-| Leaf `make synth`: pmp_unit / muldiv_unit (ripple adders) | 48 / 121 | 40 / 100 |
+| Leaf `make synth` (yowasp-yosys; ripple adders): pmp_unit / muldiv_unit | 48 / 121 | 40 / 100 |
 | QARMA engine per-cycle depth (ks-fast) | 21 | 37 |
 | M-ext per-cycle depth (ks-fast): multiply tree (from the regfile) / divide | 13–16 | 35 / 33 |
 
@@ -44,10 +44,10 @@ Latency depends only on the opcode (public), never on operand values: no early t
 ### Cycles per program (`make bench`)
 
 The bench is UART-print-bound (CPI 1.00 outside PAC/M-ext stalls), so only the programs that
-execute PAC/M-ops moved: pac_test 3013 → 2925 (−2.9%), mul_test 8494 → 8302 (−2.3%),
+execute PAC/M-ops moved: pac_test 3013 → 2925 (−2.9%), mul_test 8494 → 8254 (−2.8%),
 stall_trap_test 1995 → 1987. aprr_test grew 3872 → 5525 because it now runs two more test
-cases (below), not from a slowdown. PAC/M-ext stall cycles across the suite: 465 → 177.
-`scripts/bench_baseline.txt` regenerated three times, each logged in STATE.md (user-approved).
+cases (below), not from a slowdown. `scripts/bench_baseline.txt` was regenerated after each
+change that moved a count, each time logged in STATE.md (user-approved).
 
 ## Landed
 
