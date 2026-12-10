@@ -3,7 +3,7 @@
 # mid-op, and the exact documented latency of every op. A must-pass step of `make test`.
 RTL_DIR = ../../../src/rtl
 MUL_LAT = 2
-DIV_LAT = 10
+DIV_LAT = 9
 N ?= 200000
 
 run:

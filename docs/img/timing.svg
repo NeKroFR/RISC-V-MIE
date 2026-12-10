@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="910" height="306" viewBox="0 0 910 306">
+<svg xmlns="http://www.w3.org/2000/svg" width="836" height="306" viewBox="0 0 836 306">
 <defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0D32B2"/></marker></defs>
 <rect width="100%" height="100%" fill="#ffffff"/>
 <text x="187.0" y="22.0" font-family="'Source Code Pro', Menlo, Consolas, monospace" font-size="12" fill="#475569" text-anchor="middle">1</text>
@@ -10,7 +10,6 @@
 <text x="631.0" y="22.0" font-family="'Source Code Pro', Menlo, Consolas, monospace" font-size="12" fill="#475569" text-anchor="middle">7</text>
 <text x="705.0" y="22.0" font-family="'Source Code Pro', Menlo, Consolas, monospace" font-size="12" fill="#475569" text-anchor="middle">8</text>
 <text x="779.0" y="22.0" font-family="'Source Code Pro', Menlo, Consolas, monospace" font-size="12" fill="#475569" text-anchor="middle">9</text>
-<text x="853.0" y="22.0" font-family="'Source Code Pro', Menlo, Consolas, monospace" font-size="12" fill="#475569" text-anchor="middle">10</text>
 <text x="138.0" y="22.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" fill="#475569" text-anchor="end">cycle</text>
 <text x="20.0" y="49.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#0f172a" text-anchor="start">PAC / AUT</text>
 <text x="20.0" y="65.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" fill="#475569" text-anchor="start">7 cycles</text>
@@ -41,9 +40,9 @@
 <text x="187.0" y="179.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" fill="#991b1b" text-anchor="middle">stall</text>
 <text x="261.0" y="179.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#166534" text-anchor="middle">retire</text>
 <text x="20.0" y="217.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#0f172a" text-anchor="start">DIV* / REM*</text>
-<text x="20.0" y="233.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" fill="#475569" text-anchor="start">10 cycles</text>
+<text x="20.0" y="233.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" fill="#475569" text-anchor="start">9 cycles</text>
 <rect x="152.0" y="202.0" width="70.0" height="34.0" rx="3" fill="#fef3c7" stroke="#92400e" stroke-width="1.5"/>
-<text x="187.0" y="224.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#0f172a" text-anchor="middle">latch</text>
+<text x="187.0" y="224.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#0f172a" text-anchor="middle">4 bits</text>
 <rect x="226.0" y="202.0" width="70.0" height="34.0" rx="3" fill="#dbeafe" stroke="#1e3a8a" stroke-width="1.5"/>
 <text x="261.0" y="224.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#0f172a" text-anchor="middle">4 bits</text>
 <rect x="300.0" y="202.0" width="70.0" height="34.0" rx="3" fill="#dbeafe" stroke="#1e3a8a" stroke-width="1.5"/>
@@ -58,12 +57,10 @@
 <text x="631.0" y="224.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#0f172a" text-anchor="middle">4 bits</text>
 <rect x="670.0" y="202.0" width="70.0" height="34.0" rx="3" fill="#dbeafe" stroke="#1e3a8a" stroke-width="1.5"/>
 <text x="705.0" y="224.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#0f172a" text-anchor="middle">4 bits</text>
-<rect x="744.0" y="202.0" width="70.0" height="34.0" rx="3" fill="#dbeafe" stroke="#1e3a8a" stroke-width="1.5"/>
-<text x="779.0" y="224.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#0f172a" text-anchor="middle">4 bits</text>
-<rect x="818.0" y="202.0" width="70.0" height="34.0" rx="3" fill="#dcfce7" stroke="#166534" stroke-width="1.5"/>
-<text x="853.0" y="224.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#0f172a" text-anchor="middle">fix sign</text>
-<rect x="152" y="243" width="662" height="6" rx="3" fill="#fca5a5"/>
-<text x="483.0" y="263.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" fill="#991b1b" text-anchor="middle">stall: PC and writes held</text>
-<text x="853.0" y="263.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#166534" text-anchor="middle">retire</text>
+<rect x="744.0" y="202.0" width="70.0" height="34.0" rx="3" fill="#dcfce7" stroke="#166534" stroke-width="1.5"/>
+<text x="779.0" y="224.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#0f172a" text-anchor="middle">fix sign</text>
+<rect x="152" y="243" width="588" height="6" rx="3" fill="#fca5a5"/>
+<text x="446.0" y="263.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" fill="#991b1b" text-anchor="middle">stall: PC and writes held</text>
+<text x="779.0" y="263.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#166534" text-anchor="middle">retire</text>
 <text x="20.0" y="290.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" fill="#475569" text-anchor="start">PAC: 13 QARMA steps, two per cycle (W = whitening). Latency never depends on the operands.</text>
 </svg>

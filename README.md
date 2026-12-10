@@ -6,7 +6,7 @@ This repository implements **Apple's Memory Integrity Enforcement** on a custom 
 
 ## CPU
 
-Custom RV32IM core simulated via Verilator. One instruction per cycle; PAC (7 cycles) and MUL/DIV (2 / 10 cycles) stall the core, always for the same number of cycles.
+Custom RV32IM core simulated via Verilator. One instruction per cycle; PAC (7 cycles) and MUL/DIV (2 / 9 cycles) stall the core, always for the same number of cycles.
 
 ![Overview](docs/img/overview.svg)
 

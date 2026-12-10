@@ -21,7 +21,7 @@ nothing commits and the core traps.
 | Extension | Instructions |
 |-----------|-------------|
 | RV32I | ADD, SUB, AND, OR, XOR, SLL, SRL, SRA, SLT, SLTU + immediate forms, LB/H/W/BU/HU, SB/H/W, BEQ/NE/LT/GE/LTU/GEU, JAL, JALR, LUI, AUIPC, ECALL, EBREAK, FENCE (no-op), MRET |
-| RV32M | MUL, MULH, MULHSU, MULHU (2 cycles), DIV, DIVU, REM, REMU (10 cycles) |
+| RV32M | MUL, MULH, MULHSU, MULHU (2 cycles), DIV, DIVU, REM, REMU (9 cycles) |
 | Zicsr | CSRRW, CSRRS, CSRRC, CSRRWI, CSRRSI, CSRRCI |
 | custom-0 (PAC) | PACIA, PACDA, AUTIA, AUTDA |
 | custom-1 (MTE) | IRG, STG, LDG |
@@ -447,7 +447,9 @@ side channel.
   one real add. Tree and add together didn't fit in one cycle (50 levels against the core's 40).
 - **Divide:** radix 16, one quotient digit (4 bits) per cycle. All 15 multiples of the divisor
   are compared in parallel and the largest that fits is subtracted. The odd multiples are
-  computed once at the start.
+  computed once at the start. The start cycle also does the first digit: the remainder is 0
+  there, so that digit is just the top 4 bits of the dividend over a divisor below 16, a
+  256-entry table.
 
 ## Critical path
 

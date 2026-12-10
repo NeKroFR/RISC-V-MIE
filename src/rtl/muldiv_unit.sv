@@ -6,8 +6,9 @@
 // stall, the same way QARMA-64 already does for PAC: a `start` pulse latches the operands,
 // `busy` freezes the pipeline, and `valid` pulses for one cycle when the result is ready.
 // Divide: 32 restoring-division steps, four per cycle (perf C15: one radix-16 step with all 15
-// trial subtracts 1x..15x in parallel; C4 was radix-4), 8 iterations: 10 cycles including the
-// latch and result cycles.
+// trial subtracts 1x..15x in parallel; C4 was radix-4). 9 cycles (perf C18; was 10): the start
+// cycle also does the first digit (a 4-bit table lookup, since the remainder is 0 there), then 7
+// iterations and the result cycle.
 // Multiply: 2 cycles (perf C17; C16 made it 3, was 6). The start cycle forms all 33 signed
 // partial products straight from rs1/rs2 (Baugh-Wooley, so no negate first) and reduces them
 // with a Wallace tree of 3:2 compressors (8 levels, no carry propagation) to two 64-bit words,
@@ -30,7 +31,7 @@ module muldiv_unit (
     output logic        busy
 );
 
-    localparam int DIV_ITER  = 8;   // radix-16 division iterations (4 quotient bits each)
+    localparam int DIV_ITER  = 7;   // radix-16 division iterations (4 quotient bits each)
     localparam int MUL_ITER  = 0;   // multiply: one tree cycle, then the result cycle
 
     // --- Operand analysis (combinational, valid on the start cycle) -------------------
@@ -48,8 +49,9 @@ module muldiv_unit (
     assign a_neg_in = signed_div & a[31];   // divide only: the multiply's rows are signed
     assign b_neg_in = signed_div & b[31];
 
-    logic [31:0] mag_a, mag_b;
-    assign mag_a = a_neg_in ? -a : a;   // magnitude (two's complement negate)
+    logic [27:0] mag_a;                 // |a| below the top nibble (that is div_na, below)
+    logic [31:0] mag_b;
+    assign mag_a = a_neg_in ? -a[27:0] : a[27:0];   // magnitude (two's complement negate)
     assign mag_b = b_neg_in ? -b : b;
 
     // Divide special cases (RISC-V spec): iterating with a zero divisor is meaningless, so
@@ -137,6 +139,32 @@ module muldiv_unit (
     // 3-operand add via one carry-save level, for the latch-time multiples (not two chained adds).
     // The carry vector's top bit is dropped. It is always 0: no input has bit 35 set (in fact the
     // carries above bit 33 are all 0 for both uses, 11d and 13d).
+    // The first digit, in the start cycle: the remainder is 0 there, so r16 is the top nibble of
+    // |a| and the digit can only be nonzero for |b| < 16. Both come straight from a and b, not
+    // through the 32-bit negates (-x = ~x + 1: the carry reaches bit 28 only if x[27:0] == 0).
+    logic [3:0] div_na, div_nb, div_d0, div_r0;
+    logic       div_bsmall;
+    assign div_na     = a_neg_in ? (~a[31:28] + {3'b0, a[27:0] == 28'b0}) : a[31:28];
+    assign div_nb     = b_neg_in ? -b[3:0] : b[3:0];
+    assign div_bsmall = b_neg_in ? (&b[31:4] & |b[3:0]) : (b[31:4] == 28'b0);
+    // {digit, remainder} of n / d for 4-bit n and d, as a 256-entry table indexed {n, d}: an
+    // 8-input lookup is a shallow mux tree. (d = 0 is a divide by zero, whose result is the
+    // special value anyway; its entry is {0, n}.)
+    function automatic [2047:0] div4_table();
+        logic [3:0] n4, d4;
+        for (int n = 0; n < 16; n++)
+            for (int d = 0; d < 16; d++) begin
+                n4 = n[3:0];
+                d4 = d[3:0];
+                div4_table[8*(16*n + d) +: 8] = (d4 == 4'd0) ? {4'd0, n4} : {n4 / d4, n4 % d4};
+            end
+    endfunction
+    localparam logic [2047:0] DIV4 = div4_table();
+    logic [7:0] d0_ent;
+    assign d0_ent = DIV4[8*{div_na, div_nb} +: 8];
+    assign div_d0 = div_bsmall ? d0_ent[7:4] : 4'd0;
+    assign div_r0 = div_bsmall ? d0_ent[3:0] : div_na;
+
     function automatic [35:0] add3(input [35:0] x, input [35:0] y, input [35:0] z);
         logic [35:0] mj;
         mj   = (x & y) | (x & z) | (y & z);
@@ -219,8 +247,8 @@ module muldiv_unit (
             special_val_r <= special_val;
             ms            <= tree_s;                  // multiply: the whole tree, this cycle
             mc            <= tree_c;
-            rem           <= 32'b0;
-            quot          <= mag_a;                   // dividend magnitude
+            rem           <= {28'b0, div_r0};         // divide: the first digit is done
+            quot          <= {mag_a, div_d0};
             divisor_r     <= mag_b;
             d3_r          <= {2'b0, mag_b} + {1'b0, mag_b, 1'b0};
             d5_r          <= {3'b0, mag_b} + {1'b0, mag_b, 2'b0};
@@ -261,9 +289,9 @@ module muldiv_unit (
 
     // SVA: constant time. A shadow counter, independent of counter/last_iter, measures each
     // operation from its start cycle to its valid cycle (inclusive). It must equal the
-    // documented per-opcode latency, MUL* 2 and DIV*/REM* 10, for every operand, so any early
+    // documented per-opcode latency, MUL* 2 and DIV*/REM* 9, for every operand, so any early
     // termination or operand-dependent path added later trips this, not just the tests.
-    localparam int LAT_MUL = 2, LAT_DIV = 10;
+    localparam int LAT_MUL = 2, LAT_DIV = 9;
     logic [5:0] lat_cycles;   // cycles since the start cycle (1 on the first busy cycle)
     logic       lat_div;      // op class from the opcode bits at start
     always_ff @(posedge clk) begin

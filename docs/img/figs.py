@@ -235,11 +235,12 @@ def timing():
          ["mux"] + ["tag"] * 5 + ["ok"]),
         ("MUL*", "2 cycles", ["tree", "add"],
          ["mux", "ok"]),
-        ("DIV* / REM*", "10 cycles", ["latch"] + ["4 bits"] * 8 + ["fix sign"],
-         ["mux"] + ["rw"] * 8 + ["ok"]),
+        ("DIV* / REM*", "9 cycles", ["4 bits"] * 8 + ["fix sign"],
+         ["mux"] + ["rw"] * 7 + ["ok"]),
     ]
     y = 34
-    for i in range(10):
+    ncol = max(len(r[2]) for r in rows)
+    for i in range(ncol):
         s.text(cx + i * cw + cw / 2, y - 12, str(i + 1), size=12, color=SOFT, mono=True)
     s.text(cx - 12, y - 12, "cycle", size=12, color=SOFT, anchor="end")
     for name, lat, cells, kinds in rows:
@@ -259,7 +260,7 @@ def timing():
         y += ch + 50
     s.text(lx, y + 4, "PAC: 13 QARMA steps, two per cycle (W = whitening). Latency never depends on the operands.",
            size=12, color=SOFT, anchor="start")
-    s.save("timing.svg", cx + 10 * cw + 20, y + 20)
+    s.save("timing.svg", cx + ncol * cw + 20, y + 20)
 
 
 # ---------------------------------------------------------------- MTE pointer
