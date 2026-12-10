@@ -143,6 +143,11 @@ The QARMA-64 known-answer test (`sim/verilator/kat/`) is part of the `make test`
 (`scripts/run_tests.sh` runs it first) — run it alone with `make test T=qarma64_kat` or
 `make -C sim/verilator/kat run`.
 
+The muldiv differential test (`sim/verilator/muldiv/`) runs next: `muldiv_unit` against a C
+model of RV32M (2.7M ops, about 30 s), including the exact documented latency of every op. Run
+it alone with `make test T=muldiv_ref`, or longer with `make -C sim/verilator/muldiv run
+N=3000000`. A latency change must update `MUL_LAT`/`DIV_LAT` in its Makefile.
+
 Toolchain: `riscv64-unknown-elf-gcc -march=rv32im_zicsr -mabi=ilp32 -ffreestanding -nostdlib
 -Os -mno-relax`; `objcopy -O verilog` → `imem.hex`/`dmem.hex`. Verilator 5.020.
 

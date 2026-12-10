@@ -1,5 +1,6 @@
 sim/verilator/obj_dir/
 sim/verilator/kat/obj_dir/
+sim/verilator/muldiv/obj_dir/
 programs/riscv-tests/build/
 
 *.hex

@@ -4,7 +4,8 @@
 #   "[EXIT] ... return value R"   (R == fail_count, see main.c check())
 # line into a real pass/fail exit code. Demo/interactive programs (no summary
 # line, or infinite loops) are timed out and reported SKIP — they never gate.
-# Also runs the QARMA-64 KAT (sim/verilator/kat/) as a must-pass step.
+# Also runs the QARMA-64 KAT (sim/verilator/kat/) and the muldiv-vs-C-model test
+# (sim/verilator/muldiv/) as must-pass steps.
 #
 # Usage:  scripts/run_tests.sh            # run all self-checking programs
 #         scripts/run_tests.sh pac_test   # run one program by name
@@ -33,6 +34,15 @@ if [ -z "$ONLY" ] || [ "$ONLY" = "qarma64_kat" ]; then
         printf "  %-20s PASS\n" "qarma64_kat"; pass=$((pass+1))
     else
         printf "  %-20s FAIL\n" "qarma64_kat"; fail=$((fail+1)); failed_list="$failed_list qarma64_kat"
+    fi
+fi
+
+if [ -z "$ONLY" ] || [ "$ONLY" = "muldiv_ref" ]; then
+    echo "== muldiv vs C model =="
+    if make -C "$ROOT/sim/verilator/muldiv" run >/dev/null 2>&1; then
+        printf "  %-20s PASS\n" "muldiv_ref"; pass=$((pass+1))
+    else
+        printf "  %-20s FAIL\n" "muldiv_ref"; fail=$((fail+1)); failed_list="$failed_list muldiv_ref"
     fi
 fi
 

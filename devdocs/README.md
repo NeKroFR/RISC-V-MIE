@@ -47,7 +47,8 @@ Self-checking programs print `N passed, M failed` and `return fail_count`; the r
 (`scripts/run_tests.sh`) parses the `[EXIT] ... return value R` line — `R==0` is pass.
 Demo/interactive programs (infinite loops, no summary) are timed out and reported SKIP;
 they never gate. New `*_test` programs join the gate automatically. The QARMA-64 KAT
-(`sim/verilator/kat/`, § Phase V.1) also runs as part of this gate, first.
+(`sim/verilator/kat/`, § Phase V.1) also runs as part of this gate, first, then the muldiv
+test against a C model of RV32M (`sim/verilator/muldiv/`).
 
 ## The benchmark signal (already live)
 
