@@ -84,7 +84,10 @@ module csr_unit
 );
 
     logic [31:0] mstatus;   // MIE[3], MPIE[7], MPP[12:11]
-    logic [31:0] mtvec;
+    logic [31:0] mtvec;     // BASE, bits 1:0 always 0
+    logic        mtvec_vec; // MODE = 01, vectored (ENABLE_IRQ)
+    logic        vec_on;
+    assign vec_on = ENABLE_IRQ & mtvec_vec;   // constant 0 without IRQ
     logic [31:0] mscratch;
     logic [31:0] mepc;
     logic [31:0] mcause;
@@ -231,7 +234,7 @@ module csr_unit
         case (csr_addr)
             12'h300: csr_rdata = mstatus;
             12'h301: csr_rdata = MISA;
-            12'h305: csr_rdata = mtvec;
+            12'h305: csr_rdata = mtvec | {31'b0, vec_on};
             12'h340: csr_rdata = mscratch;
             12'h341: csr_rdata = mepc;
             12'h342: csr_rdata = mcause;
@@ -460,6 +463,7 @@ module csr_unit
         if (reset) begin
             mstatus   <= 32'b0;
             mtvec     <= MTVEC_RESET;
+            mtvec_vec <= 1'b0;
             mscratch  <= 32'b0;
             mepc      <= 32'b0;
             mcause    <= 32'b0;
@@ -515,9 +519,15 @@ module csr_unit
                 end
             end
             if (en_mstatus)  mstatus  <= nx_mstatus;
-            // mtvec MODE (b1:0) is WARL to 0 (direct): no vectored trap delivery, so MODE bits
-            // must not survive to be used as a trap PC (audit F11).
-            if (en_mtvec)    mtvec    <= {csr_new_val[31:2], 2'b00};
+            // mtvec MODE (b1:0) is WARL: 00 direct, and 01 vectored with ENABLE_IRQ; anything
+            // else is direct. MODE bits never reach a trap PC (audit F11). A vectored BASE is
+            // 64-byte aligned (the spec allows per-mode alignment), so a vector is a plain
+            // concatenation, no adder.
+            if (en_mtvec) begin
+                mtvec     <= (ENABLE_IRQ && csr_new_val[1:0] == 2'b01) ? {csr_new_val[31:6], 6'b0}
+                                                                       : {csr_new_val[31:2], 2'b00};
+                mtvec_vec <= ENABLE_IRQ && csr_new_val[1:0] == 2'b01;
+            end
             if (en_mscratch) mscratch <= csr_new_val;
             if (en_mepc)     mepc     <= nx_mepc;
             if (en_mcause)   mcause   <= nx_mcause;
@@ -554,8 +564,10 @@ module csr_unit
     end
 
     // Exception vector: guarded exception -> guarded handler (Phase 6); normal exception or
-    // nested-guarded (double) fault -> mtvec.
-    assign exc_pc    = (G_on && !GT_on) ? gxf_tvec : mtvec;
+    // nested-guarded (double) fault -> mtvec BASE; an interrupt in vectored mode -> BASE +
+    // 4 * code (never under G). irq_take is early, so this stays off the fault path.
+    assign exc_pc    = (G_on && !GT_on) ? gxf_tvec
+                     : ((irq_take & vec_on) ? {mtvec[31:6], irq_cause[3:0], 2'b00} : mtvec);
     assign ret_taken = is_mret || is_genter || (is_gexit & G_on) || (is_gret & GT_on);
     always_comb begin
         if (is_mret)

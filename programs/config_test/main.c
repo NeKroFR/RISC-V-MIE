@@ -157,6 +157,10 @@ int main(void) {
         check("  mie WARL", v, CFG_IRQ ? 0x888u : 0u);
         __asm__ volatile("csrw mip, %1\ncsrr %0, mip" : "=r"(v) : "r"(0xFFFFFFFFu));
         check("  mip ignores writes (nothing pending)", v, 0);
+        // mtvec MODE 01 (vectored) exists only with interrupts.
+        __asm__ volatile("csrw mtvec, %1\ncsrr %0, mtvec\ncsrw mtvec, %2"
+                         : "=&r"(v) : "r"(0x101u), "r"(0x100u));
+        check("  mtvec vectored mode", v, CFG_IRQ ? 0x101u : 0x100u);
 #if CFG_IRQ
         // Make the timer pending (mtimecmp = 0) and enable it in mie only (mstatus.MIE = 0):
         // WFI wakes on it and completes without taking it.

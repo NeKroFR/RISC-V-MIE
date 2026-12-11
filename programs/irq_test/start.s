@@ -58,6 +58,56 @@ normal_return:
     csrr t0, mepc
     addi t0, t0, 4
     csrw mepc, t0
+    j trap_done
+
+# --- Vectored mtvec (BASE = vec_table, MODE = 1): each used entry notes its index at
+# 0x800001F0 (LAST_VEC) and goes to the common handler; exceptions land on entry 0.
+.balign 64
+.global vec_table
+vec_table:
+    j vec_exc       # 0: exceptions
+    j vec_bad
+    j vec_bad
+    j vec_3         # machine software
+    j vec_bad
+    j vec_bad
+    j vec_bad
+    j vec_7         # machine timer
+    j vec_bad
+    j vec_bad
+    j vec_bad
+    j vec_11        # machine external
+    j vec_bad
+    j vec_bad
+    j vec_bad
+    j vec_bad
+vec_exc: addi sp, sp, -8
+    sw t0, 0(sp)
+    li t0, 0xEE
+    j vec_note
+vec_bad: addi sp, sp, -8
+    sw t0, 0(sp)
+    li t0, 0xBAD
+    j vec_note
+vec_3: addi sp, sp, -8
+    sw t0, 0(sp)
+    li t0, 3
+    j vec_note
+vec_7: addi sp, sp, -8
+    sw t0, 0(sp)
+    li t0, 7
+    j vec_note
+vec_11: addi sp, sp, -8
+    sw t0, 0(sp)
+    li t0, 11
+vec_note:
+    sw t1, 4(sp)
+    lui t1, 0x80000
+    sw t0, 0x1F0(t1)
+    lw t1, 4(sp)
+    lw t0, 0(sp)
+    addi sp, sp, 8
+    j trap_handler
 
 # --- Interrupt: log it (0x80000110 count, then per entry cause / mepc / mstatus), clear its
 # source, and return to mepc unchanged (the interrupted instruction hasn't run yet).
@@ -71,6 +121,9 @@ irq_entry:
     sw t0, 0x160(t2)        # mepc
     csrr t0, mstatus
     sw t0, 0x1A0(t2)        # mstatus at entry
+    lw t0, 0x1F0(t1)        # vector used (0 in direct mode), then clear it
+    sw t0, 0x220(t2)
+    sw zero, 0x1F0(t1)
     lw t2, 0x110(t1)
     addi t2, t2, 1
     sw t2, 0x110(t1)

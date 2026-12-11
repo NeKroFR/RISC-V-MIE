@@ -65,10 +65,12 @@ on a pending-but-disabled interrupt; U-mode WFI illegal; masked under `G` and ta
 after `gexit` (`mepc` = return address), including `genter` with one pending. `config_test`
 probes `mie`/`mip`/WFI both ways.
 
-## 2.2 Vectored `mtvec`
+## 2.2 Vectored `mtvec`: done
 
 With `ENABLE_IRQ`, `mtvec.MODE` is WARL to `00` (direct) and `01` (vectored): interrupts go
-to `BASE + 4 * code`, exceptions always to `BASE`. Guarded traps (`gxf_tvec`) are direct.
+to `BASE + 4 * code`, exceptions always to `BASE`. Guarded traps (`gxf_tvec`) are direct. A
+vectored BASE is 64-byte aligned (WARL), so the vector is `{BASE[31:6], code, 00}` with no
+adder; MODE is a separate register bit so the build without IRQ is the old logic exactly.
 
 ## 2.3 `mstatus.MPRV`
 

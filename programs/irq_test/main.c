@@ -22,6 +22,9 @@
 #define LOG_EPC      ((volatile uint32_t *)0x80000160)
 #define LOG_MSTATUS  ((volatile uint32_t *)0x800001A0)
 #define RX_BYTE      (*(volatile uint32_t *)0x800001E0)   // what the external handler read
+#define LAST_VEC     (*(volatile uint32_t *)0x800001F0)   // set by a vector table entry
+#define LOG_VEC      ((volatile uint32_t *)0x80000220)    // per interrupt: vector used (0: direct)
+extern void vec_table(void);
 #define G_FLAG_A     (*(volatile uint32_t *)0x80000200)   // set by the guarded stubs
 #define G_FLAG_B     (*(volatile uint32_t *)0x80000204)
 
@@ -152,8 +155,26 @@ int main(void) {
     mie_global_off();
     set_mie(0);
 
-    // --- All three pending: taken back to back in priority order (MEI, MSI, MTI), all at the
-    // same instruction, which then runs exactly once.
+    // --- mtvec MODE: WARL to direct (00) and vectored (01); a vectored BASE is 64-byte aligned.
+    uint32_t vt = (uint32_t)&vec_table;
+    check("vec_table is 64-byte aligned", vt & 63, 0);
+    __asm__ volatile("csrw mtvec, %1\ncsrr %0, mtvec" : "=r"(v) : "r"(vt + 0x24 + 1));
+    check("vectored: BASE aligned down to 64 bytes", v, vt | 1);
+    __asm__ volatile("csrw mtvec, %1\ncsrr %0, mtvec" : "=r"(v) : "r"(0x100u | 2));
+    check("MODE 2 isn't supported: direct", v, 0x100);
+    __asm__ volatile("csrw mtvec, %1\ncsrr %0, mtvec" : "=r"(v) : "r"(0x100u | 3));
+    check("MODE 3 isn't supported: direct", v, 0x100);
+    // In vectored mode an exception still goes to BASE (entry 0).
+    __asm__ volatile("csrw mtvec, %0" :: "r"(vt | 1));
+    LAST_VEC = 0;
+    TRAP_MCAUSE = NO_TRAP;
+    __asm__ volatile("ecall");
+    check("vectored: ecall reaches BASE", LAST_VEC, 0xEE);
+    check("vectored: ecall cause", TRAP_MCAUSE, 11);
+    LAST_VEC = 0;
+
+    // --- All three pending (vectored mode): taken back to back in priority order (MEI, MSI,
+    // MTI), each through its own vector, all at the same instruction, which then runs once.
     CLINT_MSIP = 1;
     MTIMECMP_HI = 0; MTIMECMP_LO = 0;
     while ((csr_mip() & 0x888) != 0x888) {}
@@ -171,6 +192,11 @@ int main(void) {
     check("all at the preempted instruction (3)", LOG_EPC[n + 2], at);
     check("the preempted instruction ran once", once, 1);
     check("the external handler read the UART byte", RX_BYTE, 'Z');
+    check("1st through vector 11", LOG_VEC[n], 11);
+    check("2nd through vector 3", LOG_VEC[n + 1], 3);
+    check("3rd through vector 7", LOG_VEC[n + 2], 7);
+    check("earlier ones went direct", LOG_VEC[0], 0);
+    __asm__ volatile("csrw mtvec, %0" :: "r"(0x100u));
     check("nothing pending after", csr_mip(), 0);
     mie_global_off();
     set_mie(0);

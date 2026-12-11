@@ -212,7 +212,7 @@ set by hardware, grey reads 0.
 |---------|------|------|
 | `0x300` | mstatus | MIE, MPIE, MPP (below) |
 | `0x301` | misa | read-only: RV32, I, U, M if built in, X if any MIE feature is |
-| `0x305` | mtvec | trap vector (reset `0x100`, direct mode only) |
+| `0x305` | mtvec | trap vector (reset `0x100`); MODE `01` (vectored) with `ENABLE_IRQ`, else direct only |
 | `0x304` | mie | interrupt enables MSIE (b3), MTIE (b7), MEIE (b11); reset 0; reads 0 without `ENABLE_IRQ` |
 | `0x306` | mcounteren | which counters U-mode may read: CY, TM, IR (reset 0: none) |
 | `0x320` | mcountinhibit | stops mcycle (CY, b0) or minstret (IR, b2) counting; writes still land (reset 0) |
@@ -249,7 +249,10 @@ set by hardware, grey reads 0.
 
 - `MPP` only takes `00` (U) or `11` (M). Writing `01` or `10` keeps the old value.
 - Bit 13 (`MPG`) is retired and reads 0.
-- `mtvec` mode bits always read `00`.
+- `mtvec` MODE is `00` (direct) or, with `ENABLE_IRQ`, `01` (vectored: an interrupt goes to
+  BASE + 4 × code, an exception to BASE; a vectored BASE is 64-byte aligned, so the vector is a
+  plain concatenation). Any other MODE value is stored as direct. Guarded traps always use
+  `gxf_tvec`.
 - Writing a read-only CSR (address bits [11:10] = `11`) is illegal; `csrr` (CSRRS/CSRRC with
   x0) is a pure read with no write side effects. U-mode reaches only user-level CSRs (the
   counters, with their `mcounteren` bit).
