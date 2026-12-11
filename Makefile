@@ -10,7 +10,7 @@ help:
 	@echo "  bench         Cycle-count regression check vs scripts/bench_baseline.txt"
 	@echo "  bench-regen   Rewrite the bench baseline from the current cycle counts"
 	@echo "  synth         Per-module logic depth via yosys 'ltp' (needs 'pip install yowasp-yosys')"
-	@echo "  synth-top     Whole-core depth per endpoint + per-feature variants (~1-3 min)"
+	@echo "  synth-top     Whole-core depth + cells per endpoint, per configuration (~1-3 min)"
 	@echo "  opbench       Per-op-class latency in cycles (PAC, MUL/DIV, traps, GXF, MTE)"
 	@echo "  profile       Cycle breakdown per program (stalls, traps, loads/stores)"
 	@echo "  equiv         Formal equivalence of the working-tree core vs REF (default HEAD)"
@@ -55,7 +55,7 @@ bench-regen:
 synth:
 	@bash scripts/synth.sh
 
-# Whole-core depth (riscv_cpu flattened), per endpoint, with feature tie-off variants.
+# Whole-core depth and cells (riscv_cpu flattened), per endpoint, for several configurations.
 # Default: the ks-fast metric only; ADDERS=ks-fast,ks,ripple for all three mappings.
 synth-top:
 	@python3 scripts/synth_top.py --adders $(or $(ADDERS),ks-fast)

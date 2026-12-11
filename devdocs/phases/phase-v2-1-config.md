@@ -51,8 +51,8 @@ elaboration with an error.
 ## Flow
 
 - **Sim:** Verilator `-G<param>=<value>` from the profile.
-- **Synth:** `chparam` in `synth_top.py` and `equiv.sh`. `synth-top` takes `CONFIG=`; the old
-  regex tie-off variants go once profiles cover them.
+- **Synth:** `chparam` in `synth_top.py` and `equiv.sh`. The `synth-top` variants are
+  parameter sets (the regex tie-offs are gone); it takes `CONFIG=` once profiles exist.
 - **Programs:** `-march` comes from the profile (`rv32i_zicsr`, plus `m` with M).
 - **Tests:** each program lists what it needs in a `requires` file (e.g. `pac gxf`).
   `run_tests.sh` skips a program whose needs aren't met and says why. A new `config_test`
