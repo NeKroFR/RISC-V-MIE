@@ -5,7 +5,8 @@
 # line into a real pass/fail exit code. Demo/interactive programs (no summary
 # line, or infinite loops) are timed out and reported SKIP — they never gate.
 # Also runs the QARMA-64 KAT (sim/verilator/kat/) and the muldiv-vs-C-model test
-# (sim/verilator/muldiv/) as must-pass steps.
+# (sim/verilator/muldiv/) and the pmp_unit-vs-C-model test (sim/verilator/pmp/) as must-pass
+# steps.
 #
 # Usage:  scripts/run_tests.sh            # run all self-checking programs
 #         scripts/run_tests.sh pac_test   # run one program by name
@@ -56,6 +57,16 @@ if { [ -z "$ONLY" ] || [ "$ONLY" = "muldiv_ref" ]; } && cfg has m; then
     else
         printf "  %-20s FAIL\n" "muldiv_ref"; fail=$((fail+1)); failed_list="$failed_list muldiv_ref"
         printf '%s\n' "$md_out" | grep -E "FAIL|errs=|Error|Assertion" | head -20 | sed 's/^/      /'
+    fi
+fi
+
+if { [ -z "$ONLY" ] || [ "$ONLY" = "pmp_ref" ]; } && cfg has pmp1; then
+    echo "== pmp_unit vs C model =="
+    if pm_out="$(make -C "$ROOT/sim/verilator/pmp" run 2>&1)"; then
+        printf "  %-20s PASS\n" "pmp_ref"; pass=$((pass+1))
+    else
+        printf "  %-20s FAIL\n" "pmp_ref"; fail=$((fail+1)); failed_list="$failed_list pmp_ref"
+        printf '%s\n' "$pm_out" | grep -E "MISMATCH|mismatches|Error|Assertion" | head -20 | sed 's/^/      /'
     fi
 fi
 

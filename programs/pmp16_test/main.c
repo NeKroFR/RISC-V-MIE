@@ -211,6 +211,10 @@ int main(void) {
     CSRW(0x7D9, 0xFFFu & ~(1u << 3));
     check("  locked: aprr2 tightens (R of entry 9 too)", CSRR(0x7D9), 0xFE7);
     check("  locked: U load from B now faults", u_load(REG_B), 26);
+    CSRW(0x7DA, 0xFFF);
+    check("  locked: aprr3 can't widen", CSRR(0x7DA), 0xDFF);
+    __asm__ volatile("csrs 0x7D8, %0" :: "r"(0x2u));   // read-modify-write widen attempt
+    check("  locked: csrs can't widen aprr1", CSRR(0x7D8), 0xFFD);
     CSRW(0x3A1, 0);
     CSRW(0x3A3, 0);
 #endif
@@ -228,6 +232,18 @@ int main(void) {
     check("  pmpaddr7 still writable", CSRR(0x3B7), 0x7777u);
     CSRW(0x3A2, 0);
     check("  locked byte of pmpcfg2 kept, the rest written", CSRR(0x3A2), (LCK | TOR | R | W) << 8);
+    // Lock entry 4 (TOR over [pmpaddr3, pmpaddr4) = D): the base is in the other register
+    // pair (pmpaddr3 / pmpcfg0), and pmpcfg1's other bytes stay writable.
+    CSRW(0x3B3, ((uint32_t)REG_D) >> 2);
+    CSRW(0x3B4, (((uint32_t)REG_D) + 0x1000u) >> 2);
+    CSRW(0x3A1, (LCK | TOR | R | W));
+    CSRW(0x3B3, (((uint32_t)REG_D) + 0x1000u) >> 2);
+    check("  locked TOR entry 4: base pmpaddr3 read-only", CSRR(0x3B3), ((uint32_t)REG_D) >> 2);
+    CSRW(0x3B4, ((uint32_t)REG_D) >> 2);
+    check("  locked TOR entry 4: pmpaddr4 read-only", CSRR(0x3B4), (((uint32_t)REG_D) + 0x1000u) >> 2);
+    CSRW(0x3A1, 0x00191900u);
+    check("  pmpcfg1: locked byte kept, the rest written", CSRR(0x3A1), 0x00191900u | LCK | TOR | R | W);
+    CSRW(0x3A1, LCK | TOR | R | W);
     // Lock entry 13 (NAPOT, R only, on C): binds M-mode too.
     *REG_C = 0xC0;
     CSRW(0x3BD, NAPOT4K(REG_C));

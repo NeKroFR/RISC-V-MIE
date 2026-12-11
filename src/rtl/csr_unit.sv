@@ -99,6 +99,9 @@ module csr_unit
     // PMP: up to 16 entries. pmpcfg0 holds entries 0-3, pmpcfg1..3 entries 4-15. Entries
     // past PMP_ENTRIES are never written and reach nothing (their reads and outputs are tied
     // off below), so synthesis drops them.
+    if (NPP != pmp_np(PMP_ENTRIES)) begin : g_cfg_npp
+        $fatal(1, "csr_unit: NPP must be pmp_np(PMP_ENTRIES)");
+    end
     logic [31:0] pmpcfg0, pmpcfg1, pmpcfg2, pmpcfg3;
     logic [31:0] pmpaddr [16];
 
@@ -654,6 +657,14 @@ module csr_unit
         $past(aprr[31]) |-> ((aprr[11:0] & ~$past(aprr[11:0])) == 12'b0)); // monotonic tighten
     assert property (@(posedge clk) disable iff (reset)
         $past(aprr[31]) |-> ((aprr_all & ~$past(aprr_all)) == 48'b0));     // aprr1..3 too
+    // PMP locks (every entry): a locked config byte doesn't change, nor does a locked
+    // pmpaddr (its own entry locked, or the base of a locked TOR entry above it).
+    for (genvar i = 0; i < 16; i++) begin : g_pmp_lock_sva
+        assert property (@(posedge clk) disable iff (reset)
+            $past(pmpcfg_m[8*i+7]) |-> (pmpcfg_m[8*i +: 8] == $past(pmpcfg_m[8*i +: 8])));
+        assert property (@(posedge clk) disable iff (reset)
+            $past(pmpaddr_locked[i]) |-> (pmpaddr_m[i] == $past(pmpaddr_m[i])));
+    end
     assert property (@(posedge clk) disable iff (reset)
         $past(sprr[30]) |-> (sprr == $past(sprr)));                     // whole register frozen
     assert property (@(posedge clk) disable iff (reset)

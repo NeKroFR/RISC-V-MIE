@@ -49,7 +49,8 @@ Self-checking programs print `N passed, M failed` and `return fail_count`; the r
 Demo/interactive programs (infinite loops, no summary) are timed out and reported SKIP;
 they never gate. New `*_test` programs join the gate automatically. The QARMA-64 KAT
 (`sim/verilator/kat/`, § Phase V.1) also runs as part of this gate, first, then the muldiv
-test against a C model of RV32M (`sim/verilator/muldiv/`).
+test against a C model of RV32M (`sim/verilator/muldiv/`), then `pmp_unit` against a C model
+of the PMP decision at 4, 8 and 16 entries (`sim/verilator/pmp/`, builds with PMP).
 
 ## The benchmark signal (already live)
 

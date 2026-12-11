@@ -151,6 +151,10 @@ model of RV32M (2.7M ops, about 30 s), including the exact documented latency of
 it alone with `make test T=muldiv_ref`, or longer with `make -C sim/verilator/muldiv run
 N=3000000`. A latency change must update `MUL_LAT`/`DIV_LAT` in its Makefile.
 
+`sim/verilator/pmp/` does the same for `pmp_unit` (`make test T=pmp_ref`): 300k random
+vectors at each match-tree size (NP = 4, 8, 16) against a C model of first match, SPRR, APRR,
+the lock/M-mode rule and the raw-vs-overlay split, with the unit's own SVAs on.
+
 The core is configurable (`ENABLE_*`, `PMP_ENTRIES` on `Top`; devdocs/phases/phase-v2-1-config.md).
 `programs/config_test` checks that the build is what software sees: a built-in feature's
 opcodes and CSRs run, a built-out one's trap illegal (cause 2). It takes the configuration as
