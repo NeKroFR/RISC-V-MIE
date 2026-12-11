@@ -12,7 +12,7 @@ Custom RV32IM core simulated via Verilator. One instruction per cycle; PAC (7 cy
 
 | Feature | Details |
 | ------- | ------- |
-| **ISA** | RV32IM + Zicsr + PAC (custom-0) + MTE (custom-1) + GXF (custom-2) |
+| **ISA** | RV32IM + Zicsr + PAC (custom-0) + MTE (custom-1) + GXF (custom-2); each optional ([build your own core](#build-your-own-core)) |
 | **Privilege** | M-mode + U-mode (trap entry/MRET, privilege enforcement) + orthogonal guarded (`G`) flag |
 | **PMP** | 4 entries — TOR, NA4, NAPOT modes; lock bit; U-mode enforcement; APRR mask + SPRR remap overlay |
 | **CSRs** | mstatus, mtvec, mepc, mcause, mtval, mscratch, pmpcfg0, pmpaddr0–3, pac_ia_key0–3, pac_da_key0–3, ktrr_base, ktrr_limit, ktrr_lock, mte_ctrl, mte_seed, mte_status, mte_fault_addr, aprr, sprr, gxf_vec, gxf_ret, gxf_ctrl, gxf_tvec, gxf_epc, gxf_cause, gxf_tval |
@@ -31,6 +31,44 @@ make PROGRAM=programs/pmp_test         # run another program
 make test                              # QARMA test vectors, riscv-tests, every program
 make help                              # everything else (bench, synth, equiv, diagrams)
 ```
+
+## Build your own core
+
+Every security feature and the M extension is a parameter on `Top`, so the core can be built
+with only what a design needs. A feature that is left out costs no gates: its opcodes and
+CSRs trap as illegal instructions, and `misa` reports what is there.
+
+![Configuration](docs/img/config.svg)
+
+| Parameter | Default | Adds |
+| --------- | ------- | ---- |
+| `ENABLE_M` | 1 | MUL/DIV |
+| `ENABLE_PAC` | 1 | pointer authentication (QARMA-64) |
+| `ENABLE_KTRR` | 1 | the locked kernel-text range |
+| `PMP_ENTRIES` | 4 | PMP entries (0 to 4) |
+| `ENABLE_MTE` | 1 | memory tagging |
+| `ENABLE_EMTE` | 1 | synchronous/strict tagging (needs MTE) |
+| `ENABLE_APRR` | 1 | per-entry permission mask (needs PMP) |
+| `ENABLE_SPRR` | 1 | permission remap (needs PMP) |
+| `ENABLE_GXF` | 1 | guarded execution |
+
+Ready-made profiles live in `configs/`. Size and depth from `make synth-top CONFIG=...` (2-input
+gates and flops, the MTE tag RAM counted as flops; relative numbers, not a real library):
+
+| Profile | Contents | Cells | Logic levels |
+| ------- | -------- | ----: | -----------: |
+| `full` | everything | 104,186 | 40 |
+| `mcu` | RV32IM, 4 PMP entries, KTRR | 41,492 | 39 |
+| `rv32im` | RV32IM | 36,866 | 37 |
+| `minimal` | RV32I + Zicsr, M/U modes | 15,737 | 36 |
+
+```sh
+make test CONFIG=mcu        # the test suite on that build (programs that need more are skipped)
+make test-configs           # every profile
+make synth-top CONFIG=full,minimal
+```
+
+Your own profile is a `configs/<name>.cfg` with one `PARAMETER = value` per line.
 
 ## Security Features
 

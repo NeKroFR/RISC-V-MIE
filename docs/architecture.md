@@ -27,6 +27,28 @@ nothing commits and the core traps.
 | custom-1 (MTE) | IRG, STG, LDG |
 | custom-2 (GXF) | genter, gexit, gret |
 
+## Configuration
+
+The optional features are parameters on `Top` (passed to `riscv_cpu`): `ENABLE_M`,
+`ENABLE_PAC`, `ENABLE_KTRR`, `PMP_ENTRIES` (0 to 4), `ENABLE_MTE`, `ENABLE_EMTE`,
+`ENABLE_APRR`, `ENABLE_SPRR`, `ENABLE_GXF`. All default to on. Profiles are in `configs/`.
+
+![Configuration](./img/config.svg)
+
+A feature built without:
+
+- decodes its opcodes as illegal instructions (cause 2), in every mode;
+- has no CSRs: they trap as unknown instead of reading 0, so software can't think it's there;
+- has its state tied to the reset value, so synthesis removes the logic;
+- never raises its fault. The priority of the other faults doesn't change.
+
+Details per feature: PMP entries past `PMP_ENTRIES` read as OFF (their `pmpcfg0` bytes read 0
+and ignore writes). With no entries, U-mode is unrestricted. Without EMTE, `mte_ctrl` SYNC and
+STRICT read 0 and tag 0xF is an ordinary tag. Without GXF, the IMEM seal (stores to code after
+PROTECT, cause 24) goes too, since it belongs to GXF. `misa` (read-only) shows RV32, I, U, M
+when built in, and X when PAC, MTE or GXF is. A broken combination (EMTE without MTE,
+APRR/SPRR without PMP entries) stops elaboration with an error.
+
 ## Datapath
 
 ![Datapath](./img/architecture.svg)
@@ -496,9 +518,12 @@ refused loads from having side effects (like eating a UART byte).
 | Command | Checks |
 |---------|--------|
 | `make test` | QARMA test vectors, 49 riscv-tests, every program in `programs/` (with assertions on) |
+| `make test CONFIG=<profile>` | the same on another configuration; programs it can't run are skipped |
+| `make test-configs` | `make test` on every profile in `configs/` |
+| `make config-sweep` | each feature off on its own (and all off): `config_test` checks what's in works and what's out traps |
 | `make bench` | cycle counts against `scripts/bench_baseline.txt` |
-| `make equiv` | formal proof that a refactor didn't change behaviour |
-| `make synth-top` | logic depth of the whole core |
+| `make equiv` | formal proof that a refactor didn't change behaviour (`CONFIG=` for another build) |
+| `make synth-top` | logic depth and cells of the whole core, per configuration |
 | `make diagrams` | re-renders the figures in `docs/img/` |
 
 Each security feature has its own programs in `programs/`, including attack demos

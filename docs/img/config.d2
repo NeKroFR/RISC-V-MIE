@@ -1,0 +1,24 @@
+# The configurable core: the base every build has, and the optional features (parameters on
+# Top) with their dependencies. A feature built without has no gates, its opcodes and CSRs
+# trap illegal. See docs/architecture.md, "Configuration".
+# Render: make diagrams
+...@_style
+direction: right
+
+base: "base core (always)\nRV32I + Zicsr\nM-mode / U-mode, traps\nmisa from the build" { class: control }
+
+opt: "optional features" {
+  class: group
+  grid-columns: 3
+  m: "ENABLE_M\nMUL / DIV" { class: datapath }
+  pac: "ENABLE_PAC\nPAC, QARMA-64" { class: crypto }
+  gxf: "ENABLE_GXF\nguarded execution" { class: crypto }
+  ktrr: "ENABLE_KTRR\nlocked range" { class: fault }
+  pmp: "PMP_ENTRIES\n0 to 4" { class: fault }
+  mte: "ENABLE_MTE\ntag RAM, IRG/STG/LDG" { class: crypto }
+  aprr: "ENABLE_APRR\nper-entry mask\n(needs PMP)" { class: fault }
+  sprr: "ENABLE_SPRR\npermission remap\n(needs PMP)" { class: fault }
+  emte: "ENABLE_EMTE\nsync, strict, poison\n(needs MTE)" { class: crypto }
+}
+
+base -> opt: + any of
