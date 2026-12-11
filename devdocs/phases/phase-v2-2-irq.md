@@ -1,0 +1,80 @@
+# v2 phase 2: interrupts, CLINT, WFI, vectored mtvec, MPRV, PMP 16
+
+Status: **spec, in progress.** Order of the steps below; each is its own commit with tests
+and docs, and keeps `make test`, `make config-sweep` and `make test-configs` green.
+
+## 2.0 `mcountinhibit` (left over from phase 1): done
+
+`0x320`, WARL to CY (b0) and IR (b2), reset 0, under `ENABLE_ZICNTR`. A set bit stops that
+counter's increment; a CSR write to the counter still lands. `counter_test` checks both bits.
+
+## 2.1 Machine interrupts (`ENABLE_IRQ`, default 1)
+
+**Split.** The core gets interrupt *pins*; the timer lives outside it, like any IP core:
+
+| Core input | Meaning |
+|---|---|
+| `irq_msip` | machine software interrupt pending (CLINT `msip`) |
+| `irq_mtip` | machine timer interrupt pending (`mtime >= mtimecmp`) |
+| `irq_meip` | machine external interrupt pending (in this SoC: UART RX has a byte) |
+| `mtime[63:0]` | the platform timer, read by the `time`/`timeh` CSRs |
+
+`Top` adds `clint.sv` at `0x0200_0000` (standard SiFive layout): `msip` at `+0x0000` (b0),
+`mtimecmp` at `+0x4000`/`+0x4004`, `mtime` at `+0xBFF8`/`+0xBFFC`. `mtime` counts every
+clock; `mtimecmp` resets to all ones, so MTIP is 0 at reset. Software reaches the CLINT only
+through PMP like any other MMIO. Built without IRQ, `Top` has no CLINT and ties the pins to 0.
+
+**CSRs.** `mie` (`0x304`): MSIE b3, MTIE b7, MEIE b11, WARL, reset 0. `mip` (`0x344`):
+MSIP b3, MTIP b7, MEIP b11, read-only (they follow the pins). With Zicntr, `time`/`timeh` read
+`mtime` instead of aliasing `mcycle`. Built without IRQ: both CSRs are unknown (illegal),
+`time` keeps aliasing `mcycle`.
+
+**Taking an interrupt.** `irq_take = |(mip & mie) & (mstatus.MIE | priv == U) & ~G_on & ~stall`.
+Priority MEI > MSI > MTI (spec order). It is the highest tier of the fault merge: the
+instruction in flight has not started, so it is suppressed entirely (every write enable is
+already gated by `exc_valid`) and `mepc` = its PC. `mcause` = `{1, 27'b0, code}` with code
+11 / 3 / 7, `mtval` = 0; `mstatus` and `priv` move exactly as for an exception. The existing
+synchronous causes and their order are untouched; with `mie = 0` (reset) nothing changes.
+
+Taken only when not stalled (B1: nothing architectural moves during a stall). A PAC/MUL/DIV
+that is stalling when an interrupt arrives finishes its cycles, is then preempted and runs
+again after `mret`; latency to the handler is at most the longest stall (9 cycles, DIV), and
+a stream of DIVs can't starve it. Instruction latency stays a function of the opcode.
+
+**GXF.** Interrupts are masked while `G = 1` (and so while `GT = 1`); a pending one is taken
+at the first instruction after `gexit`, with `mepc` = the `gexit` return address. So an
+interrupt never exposes a guarded PC, register state or `gxf_*` CSR to the kernel, and the
+guarded handler path (`gxf_tvec`) is unchanged. Apple's guarded code runs with interrupts
+off for the same reason. A guarded routine that never exits starves interrupts; guarded code
+is the TCB, as for any long critical section.
+
+**WFI** (`0x10500073`). M-mode: stalls until `|(mip & mie)` (regardless of `mstatus.MIE`
+and `G`, per spec), then retires; if the interrupt is enabled it is taken next. U-mode:
+illegal (the spec's bounded time limit, chosen as 0, since there is no `TW` to clear). Built
+without IRQ: a no-op in both modes, as today (legal: it completes at once).
+
+**Off build.** `ENABLE_IRQ = 0` must be `make equiv` EQUIVALENT to the previous commit.
+
+**Tests.** `irq_test` (requires `irq`): MTIP via `mtimecmp`, MSIP via the CLINT, MEIP via
+UART RX; `mip` reflects pins with `mie = 0`; nothing is taken with `MIE = 0` in M-mode but
+is in U-mode; priority with all three pending; `mepc` = the preempted instruction, which then
+runs exactly once; a stalled DIV is preempted and its result is right after `mret`; WFI wakes
+on a pending-but-disabled interrupt; U-mode WFI illegal; masked under `G` and taken right
+after `gexit` (`mepc` = return address), including `genter` with one pending. `config_test`
+probes `mie`/`mip`/WFI both ways.
+
+## 2.2 Vectored `mtvec`
+
+With `ENABLE_IRQ`, `mtvec.MODE` is WARL to `00` (direct) and `01` (vectored): interrupts go
+to `BASE + 4 * code`, exceptions always to `BASE`. Guarded traps (`gxf_tvec`) are direct.
+
+## 2.3 `mstatus.MPRV`
+
+To be specified after auditing every privilege input (PMP L-bit bypass, SPRR/APRR views,
+MTE, KTRR): with MPRV = 1 in M-mode, loads and stores use `MPP` for those checks; fetches
+don't. Open question: MPRV while `G = 1`.
+
+## 2.4 PMP to 16 entries
+
+`PMP_ENTRIES` up to 16 (`pmpcfg0..3`, `pmpaddr0..15`), APRR/SPRR masks widened. Measure the
+critical path per entry count (`make synth-top`).
