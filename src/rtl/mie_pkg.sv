@@ -69,6 +69,7 @@ package mie_pkg;
              || (sprr && addr == CSR_SPRR)
              || (gxf  && addr >= CSR_GXF_VEC && addr <= CSR_GXF_TVAL)
              || (zicntr && (addr == 12'h306                         // mcounteren
+                            || addr == 12'h320                      // mcountinhibit
                             || addr == 12'hB00 || addr == 12'hB02   // mcycle, minstret
                             || addr == 12'hB80 || addr == 12'hB82   // mcycleh, minstreth
                             || (addr >= 12'hC00 && addr <= 12'hC02) // cycle, time, instret

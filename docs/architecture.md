@@ -183,6 +183,7 @@ set by hardware, grey reads 0.
 | `0x301` | misa | read-only: RV32, I, U, M if built in, X if any MIE feature is |
 | `0x305` | mtvec | trap vector (reset `0x100`, direct mode only) |
 | `0x306` | mcounteren | which counters U-mode may read: CY, TM, IR (reset 0: none) |
+| `0x320` | mcountinhibit | stops mcycle (CY, b0) or minstret (IR, b2) counting; writes still land (reset 0) |
 | `0x340` | mscratch | scratch for trap handlers |
 | `0x341` | mepc | trapping PC |
 | `0x342` | mcause | trap cause |

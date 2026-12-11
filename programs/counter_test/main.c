@@ -12,6 +12,7 @@
 #define UART_ADDR     (*(volatile uint32_t *)0x40000000)
 #define TRAP_MCAUSE   (*(volatile uint32_t *)0x80000100)   // written by start.s's handler
 #define MMODE_RETURN  (*(volatile uint32_t *)0x80000104)
+#define U_VAL         (*(volatile uint32_t *)0x80000108)   // what a U-mode probe read
 #define NO_TRAP       0xFFFFFFFFu
 
 void *memcpy(void *dest, const void *src, uint32_t n) {
@@ -49,13 +50,24 @@ void check(const char *name, uint32_t got, uint32_t expected) {
     }
 }
 
-// U-mode probes: each reads (or writes) one counter, then exits back to M (ecall, a0 = 1).
-// The trap handler records mcause and skips a faulting instruction.
-void __attribute__((noinline)) u_read_cycle(void)   { __asm__ volatile("csrr t0, cycle\nli a0, 1\necall" ::: "t0", "a0"); }
-void __attribute__((noinline)) u_read_time(void)    { __asm__ volatile("csrr t0, time\nli a0, 1\necall" ::: "t0", "a0"); }
-void __attribute__((noinline)) u_read_instret(void) { __asm__ volatile("csrr t0, instret\nli a0, 1\necall" ::: "t0", "a0"); }
+// U-mode probes: each reads one CSR into U_VAL (a faulting read is skipped by the trap
+// handler, which records mcause, and U_VAL keeps the marker), then exits back to M
+// (ecall, a0 = 1).
+#define U_READ(fn, csr)                                                                   \
+    void __attribute__((noinline)) fn(void) {                                             \
+        __asm__ volatile("li t0, 0x5EED5EED\ncsrr t0, " #csr "\n"                         \
+                         "lui t1, 0x80000\nsw t0, 0x108(t1)\nli a0, 1\necall"             \
+                         ::: "t0", "t1", "a0", "memory");                                  \
+    }
+U_READ(u_read_cycle, cycle)
+U_READ(u_read_time, time)
+U_READ(u_read_instret, instret)
+U_READ(u_read_cycleh, cycleh)
+U_READ(u_read_timeh, timeh)
+U_READ(u_read_instreth, instreth)
+U_READ(u_read_mcycle, mcycle)
+#define U_MARK 0x5EED5EEDu
 void __attribute__((noinline)) u_write_cycle(void)  { __asm__ volatile("csrw cycle, zero\nli a0, 1\necall" ::: "a0"); }
-void __attribute__((noinline)) u_read_mcycle(void)  { __asm__ volatile("csrr t0, mcycle\nli a0, 1\necall" ::: "t0", "a0"); }
 
 // Drop to U-mode, run fn, come back when fn does the exit ecall (see programs/priv_test).
 void drop_to_umode(void (*fn)(void)) {
@@ -190,7 +202,52 @@ int main(void) {
     check("U instret, IR=1: allowed", u_probe(u_read_instret), NO_TRAP);
     check("U write to cycle: illegal (read-only)", u_probe(u_write_cycle), 2);
     check("U read of mcycle: illegal (M-level)", u_probe(u_read_mcycle), 2);
+
+    // What U-mode reads is the counter itself. The high halves are set to known values
+    // (nothing here runs long enough to carry into them).
+    __asm__ volatile("csrw mcycleh, %0\ncsrw minstreth, %1" :: "r"(7u), "r"(5u));
+    uint32_t before;
+    __asm__ volatile("csrr %0, minstret" : "=r"(before));
+    check("U instret: no trap", u_probe(u_read_instret), NO_TRAP);
+    check("U instret is minstret (a few instructions on)", U_VAL - before < 200 && U_VAL != before, 1);
+    __asm__ volatile("csrr %0, mcycle" : "=r"(before));
+    check("U cycle: no trap", u_probe(u_read_cycle), NO_TRAP);
+    check("U cycle is mcycle (a few cycles on)", U_VAL - before < 200 && U_VAL != before, 1);
+    check("U cycleh: no trap", u_probe(u_read_cycleh), NO_TRAP);
+    check("U cycleh is mcycleh", U_VAL, 7);
+    check("U timeh: no trap", u_probe(u_read_timeh), NO_TRAP);
+    check("U timeh is mcycleh", U_VAL, 7);
+    check("U instreth: no trap", u_probe(u_read_instreth), NO_TRAP);
+    check("U instreth is minstreth", U_VAL, 5);
+    // ...and the high halves are gated like the low ones.
+    __asm__ volatile("csrw mcounteren, %0" :: "r"(2u));   // TM only
+    check("U cycleh, TM only: illegal", u_probe(u_read_cycleh), 2);
+    check("U cycleh denied: value not read", U_VAL, U_MARK);
+    check("U timeh, TM=1: allowed", u_probe(u_read_timeh), NO_TRAP);
+    check("U instreth, TM only: illegal", u_probe(u_read_instreth), 2);
     __asm__ volatile("csrw mcounteren, zero");
+    check("U timeh, mcounteren=0: illegal", u_probe(u_read_timeh), 2);
+
+    // mcountinhibit: WARL to CY (b0) and IR (b2), 0 at reset; stops the increment, not writes.
+    __asm__ volatile("csrr %0, mcountinhibit" : "=r"(a));
+    check("mcountinhibit resets to 0", a, 0);
+    __asm__ volatile("csrw mcountinhibit, %1\ncsrr %0, mcountinhibit" : "=r"(a) : "r"(0xFFFFFFFFu));
+    check("mcountinhibit keeps only CY/IR", a, 5);
+    __asm__ volatile("csrw mcountinhibit, %2\n"
+                     "csrr %0, minstret\nnop\nnop\nnop\nnop\ncsrr %1, minstret\n"
+                     : "=&r"(a), "=&r"(b) : "r"(4u));
+    check("IR inhibited: minstret holds", b - a, 0);
+    __asm__ volatile("csrr %0, mcycle\nnop\nnop\ncsrr %1, mcycle\n" : "=&r"(a), "=&r"(b));
+    check("IR inhibited: mcycle still counts", b - a, 3);
+    __asm__ volatile("csrw minstret, %1\ncsrr %0, minstret\n" : "=r"(a) : "r"(50u));
+    check("IR inhibited: a write still lands", a, 50);
+    __asm__ volatile("csrw mcountinhibit, %2\n"
+                     "csrr %0, mcycle\nnop\nnop\nnop\ncsrr %1, mcycle\n"
+                     : "=&r"(a), "=&r"(b) : "r"(1u));
+    check("CY inhibited: mcycle holds", b - a, 0);
+    __asm__ volatile("csrr %0, minstret\nnop\nnop\ncsrr %1, minstret\n" : "=&r"(a), "=&r"(b));
+    check("CY inhibited: minstret still counts", b - a, 3);
+    __asm__ volatile("csrw mcountinhibit, zero");
 
     print("\n");
     print_hex(pass_count); print(" passed, ");

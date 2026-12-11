@@ -164,17 +164,20 @@ module csr_unit
     // only with the matching mcounteren bit (0 at reset), checked in riscv_cpu. A CSR write
     // lands after the increment, as if the instruction had otherwise completed: it replaces
     // the half it names and the other half keeps counting (carry included).
+    // mcountinhibit CY (b0) / IR (b2) stop that counter's increment (WARL, reset 0); a write
+    // to the counter still lands.
     // Neither counts while G = 1 (guarded code, its guarded traps, and the gexit): otherwise
     // the kernel could read how many instructions and cycles a guarded call took, and so its
     // secret-dependent control flow. genter itself counts (it runs at G = 0).
     // to a counter half wins over that cycle's increment. Without Zicntr, all constant 0.
     logic [63:0] mcycle, minstret;
     logic [2:0]  mcounteren;
+    logic        inhibit_cy, inhibit_ir;
     logic        retire;
     assign retire = ~stall & ~exc_valid;
     logic [63:0] mcycle_inc, minstret_inc;
-    assign mcycle_inc   = mcycle + {63'b0, ~G_on};
-    assign minstret_inc = minstret + {63'b0, retire & ~G_on};
+    assign mcycle_inc   = mcycle + {63'b0, ~G_on & ~inhibit_cy};
+    assign minstret_inc = minstret + {63'b0, retire & ~G_on & ~inhibit_ir};
     assign mcounteren_out = ENABLE_ZICNTR ? mcounteren : 3'b0;
 
     // misa (read-only; writes are ignored, which WARL allows): MXL = 1 (RV32), I and U always,
@@ -225,6 +228,7 @@ module csr_unit
             CSR_GXF_CAUSE: csr_rdata = ENABLE_GXF ? gxf_cause : 32'b0;
             CSR_GXF_TVAL:  csr_rdata = ENABLE_GXF ? gxf_tval : 32'b0;
             12'h306:            csr_rdata = {29'b0, mcounteren_out};
+            12'h320:            csr_rdata = ENABLE_ZICNTR ? {29'b0, inhibit_ir, 1'b0, inhibit_cy} : 32'b0;
             12'hB00, 12'hC00, 12'hC01: csr_rdata = ENABLE_ZICNTR ? mcycle[31:0]    : 32'b0;
             12'hB80, 12'hC80, 12'hC81: csr_rdata = ENABLE_ZICNTR ? mcycle[63:32]   : 32'b0;
             12'hB02, 12'hC02:          csr_rdata = ENABLE_ZICNTR ? minstret[31:0]  : 32'b0;
@@ -316,6 +320,8 @@ module csr_unit
     assign en_gxf_tvec    = (csr_go & (csr_addr == CSR_GXF_TVEC) & ~protect_on) & ~exc_valid;
     assign en_gxf_protect = (csr_go & (csr_addr == CSR_GXF_CTRL) & ~protect_on) & ~exc_valid; // write-once
 
+    logic en_mcountinhibit;
+    assign en_mcountinhibit = ENABLE_ZICNTR & (csr_go & (csr_addr == 12'h320)) & ~exc_valid;
     logic en_mcounteren, en_mcycle_lo, en_mcycle_hi, en_minstret_lo, en_minstret_hi;
     assign en_mcounteren  = ENABLE_ZICNTR & (csr_go & (csr_addr == 12'h306)) & ~exc_valid;
     assign en_mcycle_lo   = ENABLE_ZICNTR & (csr_go & (csr_addr == 12'hB00)) & ~exc_valid;
@@ -450,6 +456,8 @@ module csr_unit
             mcycle     <= 64'b0;
             minstret   <= 64'b0;
             mcounteren <= 3'b0;
+            inhibit_cy <= 1'b0;
+            inhibit_ir <= 1'b0;
         end else begin
             if (ENABLE_ZICNTR) begin
                 if (en_mcycle_lo)      mcycle <= {mcycle_inc[63:32], csr_new_val};
@@ -459,6 +467,10 @@ module csr_unit
                 else if (en_minstret_hi) minstret <= {csr_new_val, minstret_inc[31:0]};
                 else                     minstret <= minstret_inc;
                 if (en_mcounteren)     mcounteren <= csr_new_val[2:0];
+                if (en_mcountinhibit) begin
+                    inhibit_cy <= csr_new_val[0];
+                    inhibit_ir <= csr_new_val[2];
+                end
             end
             if (en_mstatus)  mstatus  <= nx_mstatus;
             // mtvec MODE (b1:0) is WARL to 0 (direct): no vectored trap delivery, so MODE bits

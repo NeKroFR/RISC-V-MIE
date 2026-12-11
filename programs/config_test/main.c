@@ -251,7 +251,7 @@ int main(void) {
 
     // Zicntr: the counters and mcounteren (counter_test checks what they count).
     print("[Zicntr]\n");
-    CSR(0x306, CFG_ZICNTR);
+    CSR(0x306, CFG_ZICNTR); CSR(0x320, CFG_ZICNTR);
     CSR(0xB00, CFG_ZICNTR); CSR(0xB80, CFG_ZICNTR); CSR(0xB02, CFG_ZICNTR); CSR(0xB82, CFG_ZICNTR);
     CSR(0xC00, CFG_ZICNTR); CSR(0xC01, CFG_ZICNTR); CSR(0xC02, CFG_ZICNTR);
     CSR(0xC80, CFG_ZICNTR); CSR(0xC81, CFG_ZICNTR); CSR(0xC82, CFG_ZICNTR);
