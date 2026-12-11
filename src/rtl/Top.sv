@@ -35,7 +35,7 @@ module Top #(
     logic [31:0] clint_rdata;
     logic [63:0] mtime;
 
-    logic [31:0] pc, instr, mem_addr, mem_wdata, mem_rdata;
+    logic [31:0] pc, instr, instr_next, mem_addr, mem_wdata, mem_rdata;
     logic [3:0]  mem_be;
     logic        mem_re;
 
@@ -46,7 +46,8 @@ module Top #(
     // .text (IMEM)
     logic [31:0] imem [0:IMEM_SIZE-1];
     initial $readmemh("imem.hex", imem);
-    assign instr = imem[pc[15:2]];
+    assign instr      = imem[pc[15:2]];
+    assign instr_next = imem[pc[15:2] + 14'd1];   // wraps; the core faults a fetch past IMEM
 
     // .data (DMEM)
     logic [31:0] dmem [0:DMEM_SIZE-1];
@@ -157,6 +158,7 @@ module Top #(
         .reset(reset),
         .pc(pc),
         .instr(instr),
+        .instr_next(instr_next),
         .mem_addr(mem_addr),
         .mem_wdata(mem_wdata),
         .mem_rdata(mem_rdata),

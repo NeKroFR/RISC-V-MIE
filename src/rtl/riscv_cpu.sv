@@ -24,7 +24,11 @@ module riscv_cpu
     input logic clk,
     input logic reset,
     output logic [31:0] pc,
+    // Instruction memory: the word holding pc (pc[31:2]) and the word after it (pc[31:2] + 1,
+    // for a 32-bit instruction that starts at pc[1] = 1 with compressed code). Unused
+    // without ENABLE_C.
     input logic [31:0] instr,
+    input logic [31:0] instr_next,
     output logic [31:0] mem_addr,
     output logic [31:0] mem_wdata,
     input logic [31:0] mem_rdata,
