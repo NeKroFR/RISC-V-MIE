@@ -76,8 +76,9 @@ profile:
 # Formal equivalence (yosys equiv_*) of riscv_cpu vs a git ref, for register-preserving
 # refactors. REF=<git-ref> to pick the gold side; BBOX= to un-blackbox the leaf engines.
 equiv:
-	@CHPARAM="$(if $(CONFIG),$$(python3 scripts/config.py $(CONFIG) chparam))" \
-	    bash scripts/equiv.sh $(or $(REF),HEAD)
+	@ch=""; if [ -n "$(CONFIG)" ]; then \
+	    ch="$$(python3 scripts/config.py $(CONFIG) chparam)" || exit 2; fi; \
+	    CHPARAM="$$ch" bash scripts/equiv.sh $(or $(REF),HEAD)
 
 # Self-test of the equivalence checker: known-bad mutants of REF (default HEAD) must be rejected.
 equiv-selftest:

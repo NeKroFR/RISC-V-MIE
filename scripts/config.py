@@ -36,6 +36,17 @@ def load(name):
         if not sep or key not in DEFAULTS or not val.isdigit():
             sys.exit(f"{path}:{n}: expected one of {', '.join(DEFAULTS)} = <number>")
         params[key] = int(val)
+    # Same rules riscv_cpu enforces at elaboration, so a bad profile fails here first (yosys
+    # chparam would truncate an out-of-range bit silently).
+    for k, v in params.items():
+        if k.startswith("ENABLE_") and v not in (0, 1):
+            sys.exit(f"{path}: {k} must be 0 or 1, got {v}")
+    if not 0 <= params["PMP_ENTRIES"] <= 4:
+        sys.exit(f"{path}: PMP_ENTRIES must be 0..4, got {params['PMP_ENTRIES']}")
+    if params["ENABLE_EMTE"] and not params["ENABLE_MTE"]:
+        sys.exit(f"{path}: ENABLE_EMTE needs ENABLE_MTE")
+    if (params["ENABLE_APRR"] or params["ENABLE_SPRR"]) and params["PMP_ENTRIES"] == 0:
+        sys.exit(f"{path}: ENABLE_APRR/ENABLE_SPRR need PMP_ENTRIES > 0")
     return params
 
 
@@ -74,7 +85,8 @@ def main():
     elif what == "has":
         sys.exit(0 if set(a[2:]) <= set(features(p)) else 1)
     elif what == "missing":
-        need = open(a[2]).read().split("#")[0].split() if os.path.exists(a[2]) else []
+        need = [t for ln in (open(a[2]) if os.path.exists(a[2]) else [])
+                for t in ln.split("#", 1)[0].split()]
         known = set(features(DEFAULTS))
         bad = [t for t in need if t not in known]
         if bad:
