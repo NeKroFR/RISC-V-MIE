@@ -129,6 +129,10 @@ module Top #(
         .mem_wdata(mem_wdata),
         .mem_rdata(mem_rdata),
         .mem_be(mem_be),
-        .mem_re(mem_re)
+        .mem_re(mem_re),
+        .irq_msip(1'b0),
+        .irq_mtip(1'b0),
+        .irq_meip(1'b0),
+        .mtime(64'b0)
     );
 endmodule

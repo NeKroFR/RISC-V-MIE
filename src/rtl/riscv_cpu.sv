@@ -27,7 +27,13 @@ module riscv_cpu
     // A load commits this cycle: no trap, no redirect, no stall. For read side effects in the
     // memory system (UART RX consume): a refused load (PMP/KTRR/MTE/misaligned/...) must
     // not have one.
-    output logic       mem_re
+    output logic       mem_re,
+    // Machine interrupt lines, level-sensitive, synchronous to clk, and the platform timer
+    // (read by the time CSR). The SoC drives them (Top: a CLINT and the UART); not used yet.
+    input  logic        irq_msip,   // software interrupt pending
+    input  logic        irq_mtip,   // timer interrupt pending (mtime >= mtimecmp)
+    input  logic        irq_meip,   // external interrupt pending
+    input  logic [63:0] mtime
 );
     // Configuration checks: a nonsensical combination stops elaboration, in every tool.
     if (ENABLE_EMTE && !ENABLE_MTE) begin : g_cfg_emte
