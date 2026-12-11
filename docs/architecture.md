@@ -639,7 +639,9 @@ refused loads from having side effects (like eating a UART byte).
 | `make config-sweep` | each feature off on its own (and all off): `config_test` checks what's in works and what's out traps |
 | `make bench` | cycle counts against `scripts/bench_baseline.txt` |
 | `make equiv` | formal proof that a refactor didn't change behaviour (`CONFIG=` for another build) |
+| `make equiv-configs` | `make equiv` on every profile |
 | `make synth-top` | logic depth and cells of the whole core, per configuration |
+| `make synth-check` | depth and cells of every profile against `scripts/synth_baseline.txt`: any deeper path, or 1% more cells, fails |
 | `make diagrams` | re-renders the figures in `docs/img/` |
 
 Each security feature has its own programs in `programs/`, including attack demos

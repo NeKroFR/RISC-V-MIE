@@ -2,7 +2,7 @@
 
 Roadmap: [ROADMAP.md](../ROADMAP.md), row 4. Two independent parts, in this order.
 
-## 4.1 Per-profile baselines (`make synth-check`, `make equiv-configs`)
+## 4.1 Per-profile baselines (`make synth-check`, `make equiv-configs`): done
 
 Every profile's depth and size are numbers in the README today, measured by hand. Make them a
 gate, like `make bench` is for cycles:

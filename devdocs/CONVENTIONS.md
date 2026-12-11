@@ -130,6 +130,8 @@ make test                          # run all self-checking programs, exit 0 iff 
 make test T=<name>                 # run one self-checking program
 make test CONFIG=<profile>         # the same on another core configuration (configs/*.cfg)
 make test-configs                  # make test on every profile
+make synth-check                   # depth/cells of every profile vs scripts/synth_baseline.txt
+make equiv-configs [REF=<rev>]     # make equiv on every profile
 make config-sweep                  # config_test on every one-feature-off build, and all-off
 make bench                         # cycle-count regression vs scripts/bench_baseline.txt, >5% fails
 make bench-regen                   # regenerate the baseline (only for an intentional cycle-count change)

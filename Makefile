@@ -67,6 +67,10 @@ synth:
 synth-top:
 	@python3 scripts/synth_top.py --adders $(or $(ADDERS),ks-fast) $(if $(CONFIG),--config $(CONFIG))
 
+# Depth and cells of every profile (or CONFIG=a,b) against scripts/synth_baseline.txt.
+synth-check:
+	@python3 scripts/synth_check.py $(if $(CONFIG),--config $(CONFIG)) $(if $(UPDATE),--update)
+
 opbench:
 	@bash scripts/opbench.sh
 
@@ -81,6 +85,11 @@ equiv:
 	    CHPARAM="$$ch" bash scripts/equiv.sh $(or $(REF),HEAD)
 
 # Self-test of the equivalence checker: known-bad mutants of REF (default HEAD) must be rejected.
+# make equiv on every profile: each build, not only the default one, must be unchanged.
+equiv-configs:
+	@rc=0; for c in $$(python3 scripts/config.py list); do echo "== profile $$c"; \
+	    $(MAKE) --no-print-directory equiv CONFIG=$$c REF=$(or $(REF),HEAD) || rc=1; done; exit $$rc
+
 equiv-selftest:
 	@bash scripts/equiv_selftest.sh $(or $(REF),HEAD)
 
@@ -93,4 +102,4 @@ clean:
 	rm -rf .synth_work .synth_top
 	cd sim/verilator && make clean
 
-.PHONY: all help build-program sim test test-configs config-sweep bench bench-regen synth synth-top opbench profile equiv equiv-selftest diagrams clean
+.PHONY: all help build-program sim test test-configs config-sweep bench bench-regen synth synth-top synth-check equiv-configs opbench profile equiv equiv-selftest diagrams clean
