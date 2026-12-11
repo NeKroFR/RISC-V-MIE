@@ -115,6 +115,16 @@ int main(void) {
     __asm__ volatile("csrw minstreth, %1\ncsrr %0, minstreth\n" : "=r"(a) : "r"(5u));
     check("minstreth written 5", a, 5);
 
+    // Writing a high half doesn't stop the low half: the write lands after the increment.
+    __asm__ volatile("csrw minstret, zero\ncsrw minstreth, zero\ncsrr %0, minstret\n" : "=r"(a));
+    check("minstret keeps counting across a minstreth write", a, 1);
+    __asm__ volatile("csrw mcycle, zero\ncsrw mcycleh, zero\ncsrr %0, mcycle\n" : "=r"(a));
+    check("mcycle keeps counting across an mcycleh write", a, 1);
+    // ...and writing the low half keeps the carry the increment made into the high half.
+    __asm__ volatile("csrw minstreth, zero\ncsrw minstret, %1\ncsrw minstret, %1\n"
+                     "csrr %0, minstreth\n" : "=r"(a) : "r"(0xFFFFFFFFu));
+    check("minstret write after the low half wraps: carry kept", a, 1);
+
     // 64-bit carry: low half at all ones, the next instruction carries into the high half.
     __asm__ volatile("csrw minstreth, zero\ncsrw minstret, %3\n"
                      "csrr %0, minstreth\ncsrr %1, minstreth\ncsrr %2, minstret\n"

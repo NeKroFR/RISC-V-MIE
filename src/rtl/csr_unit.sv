@@ -162,11 +162,16 @@ module csr_unit
     // that completes: not stalled, no exception). time reads mcycle: the core has no separate
     // timer yet, and the clock is the constant-rate time base. U-mode reads cycle/time/instret
     // only with the matching mcounteren bit (0 at reset), checked in riscv_cpu. A CSR write
+    // lands after the increment, as if the instruction had otherwise completed: it replaces
+    // the half it names and the other half keeps counting (carry included).
     // to a counter half wins over that cycle's increment. Without Zicntr, all constant 0.
     logic [63:0] mcycle, minstret;
     logic [2:0]  mcounteren;
     logic        retire;
     assign retire = ~stall & ~exc_valid;
+    logic [63:0] mcycle_inc, minstret_inc;
+    assign mcycle_inc   = mcycle + 64'd1;
+    assign minstret_inc = minstret + {63'b0, retire};
     assign mcounteren_out = ENABLE_ZICNTR ? mcounteren : 3'b0;
 
     // misa (read-only; writes are ignored, which WARL allows): MXL = 1 (RV32), I and U always,
@@ -444,12 +449,12 @@ module csr_unit
             mcounteren <= 3'b0;
         end else begin
             if (ENABLE_ZICNTR) begin
-                if (en_mcycle_lo)      mcycle <= {mcycle[63:32], csr_new_val};
-                else if (en_mcycle_hi) mcycle <= {csr_new_val, mcycle[31:0]};
-                else                   mcycle <= mcycle + 64'd1;
-                if (en_minstret_lo)      minstret <= {minstret[63:32], csr_new_val};
-                else if (en_minstret_hi) minstret <= {csr_new_val, minstret[31:0]};
-                else if (retire)         minstret <= minstret + 64'd1;
+                if (en_mcycle_lo)      mcycle <= {mcycle_inc[63:32], csr_new_val};
+                else if (en_mcycle_hi) mcycle <= {csr_new_val, mcycle_inc[31:0]};
+                else                   mcycle <= mcycle_inc;
+                if (en_minstret_lo)      minstret <= {minstret_inc[63:32], csr_new_val};
+                else if (en_minstret_hi) minstret <= {csr_new_val, minstret_inc[31:0]};
+                else                     minstret <= minstret_inc;
                 if (en_mcounteren)     mcounteren <= csr_new_val[2:0];
             end
             if (en_mstatus)  mstatus  <= nx_mstatus;
