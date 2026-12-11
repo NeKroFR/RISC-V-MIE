@@ -18,7 +18,7 @@ gate, like `make bench` is for cycles:
 No new profiles: the five cover min to max. (The roadmap's `rtos-full`/`security-max` names
 are `full`/`max` here.)
 
-## 4.2 FreeRTOS demo (`programs/freertos_demo`)
+## 4.2 FreeRTOS demo (`programs/freertos_demo`): done
 
 FreeRTOS-Kernel V11.1.0 (MIT), vendored like riscv-tests: `third_party/FreeRTOS-Kernel/` with
 only what the demo builds (`tasks.c`, `list.c`, `queue.c`, `include/`, the `GCC/RISC-V` port
@@ -48,3 +48,20 @@ port has no U-mode/MPU support; running tasks in U-mode is a port of its own (a 
 
 **Tests.** The demo itself (counts, order, the fault and the survivor tasks); it runs compiled
 with the build's `-march` (so compressed on full/max).
+
+### As built
+
+- Vendored as specified (`third_party/FreeRTOS-Kernel/NOTICE.md`), unmodified. The toolchain
+  has no C library, so the demo has two shim headers (`libc/string.h`, `libc/stdlib.h`) and its
+  own `memset`/`memcpy`. `common.mk` builds `.S` sources (the port's `portASM.S`).
+- **Found: the CLINT is unreachable with MTE on.** The MTE strip clears bits [27:24] of every
+  data address and the CLINT (`0x0200_0000`) has bit 25 set, so the port's `mtimecmp` update
+  went to IMEM `0x0000_4000`: the tick never re-armed and fired back to back. The demo uses its
+  own chip extension header (`chip/`, the port's documented hook) that saves `mte_ctrl` into
+  each task's context, clears it on trap entry and restores it before `mret`. MTE is per-task
+  state; tasks start with it off. The hardware question (move the CLINT, or strip only DMEM
+  addresses) is left to the user; neither is done here.
+- The fault handler records the fault; the rogue task (resumed past its 32-bit load, the
+  port adds 4) deletes itself rather than being deleted by the handler.
+- 21 checks; 78k cycles. Without the chip header (stock one) the demo hangs (tick storm).
+

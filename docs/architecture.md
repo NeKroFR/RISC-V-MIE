@@ -96,7 +96,7 @@ compare on their own comparator. Both exist only to shorten the critical path.
 | Address | Size | What |
 |---------|------|------|
 | `0x0000_0000` | 64 KiB | IMEM. Writable until KTRR or GXF PROTECT locks it |
-| `0x0200_0000` | 4 B | CLINT `msip`: bit 0 raises the software interrupt (`ENABLE_IRQ`) |
+| `0x0200_0000` | 4 B | CLINT `msip`: bit 0 raises the software interrupt (`ENABLE_IRQ`). Not reachable with MTE on (see [MTE](#mte-and-emte)) |
 | `0x0200_4000` | 8 B | CLINT `mtimecmp` (reset all ones): the timer interrupt is pending while `mtime >= mtimecmp` |
 | `0x0200_BFF8` | 8 B | CLINT `mtime`: counts every clock, writable; the `time` CSR reads it |
 | `0x1000_0000` | 4 B | EXIT. A store ends the simulation, the value is the exit code |
@@ -383,6 +383,12 @@ in bits 27:24. On a load or store the two must match.
 The tag bits are stripped before the address reaches PMP, KTRR or memory, so a tagged pointer
 still gets every permission check first. Registers keep the tag. Only DMEM is tagged. Accesses
 to IMEM and the UART are never tag-checked.
+
+The strip applies to every data address while MTE is on, the CLINT's included: `0x0200_xxxx`
+has bit 25 set, so with MTE on a CLINT access reaches IMEM `0x0000_xxxx` instead (a store
+there overwrites code). Software turns MTE off around CLINT accesses; `freertos_demo` does it
+on every trap entry, keeping `mte_ctrl` per task. Open item: move the CLINT, or strip only
+DMEM addresses.
 
 ![MTE bits](./img/bits-mte.svg)
 

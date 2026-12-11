@@ -15,6 +15,7 @@ CFG_CFLAGS ?=
 
 OBJS     := $(SRCS:.c=.o)
 OBJS     := $(OBJS:.s=.o)
+OBJS     := $(OBJS:.S=.o)
 
 CC       := riscv64-unknown-elf-gcc
 OBJCOPY  := riscv64-unknown-elf-objcopy
@@ -42,6 +43,9 @@ $(TARGET).elf: $(OBJS) linker.ld
 	$(CC) $(CFLAGS) -c $< -o $@
 
 %.o: %.s cfg.stamp
+	$(CC) $(CFLAGS) -c $< -o $@
+
+%.o: %.S cfg.stamp
 	$(CC) $(CFLAGS) -c $< -o $@
 
 imem.hex: $(TARGET).elf

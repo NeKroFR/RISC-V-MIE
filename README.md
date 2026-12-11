@@ -28,6 +28,7 @@ Needs Verilator and a `riscv64-unknown-elf` toolchain.
 ```sh
 make                                   # build + run programs/hello_world
 make PROGRAM=programs/pmp_test         # run another program
+make PROGRAM=programs/freertos_demo    # FreeRTOS: preemptive tasks, a queue, per-task MTE
 make test                              # QARMA test vectors, riscv-tests, every program
 make help                              # everything else (bench, synth, equiv, diagrams)
 ```
