@@ -10,7 +10,7 @@ at build time, and anything switched off costs no gates. Specs per phase live in
 |---|---|---|
 | **1** | Configurable core: per-feature parameters, profiles, `misa`; then `Zifencei`, `Zicntr` | [phase-v2-1-config.md](phases/phase-v2-1-config.md) |
 | **2** | Interrupts (`mie`/`mip`, CLINT, `WFI`, vectored `mtvec`, `MPRV`), GXF interrupt rules, PMP to 16 entries | [phase-v2-2-irq.md](phases/phase-v2-2-irq.md) |
-| **3** | `A` (`Zalrsc` + `Zaamo`), `B` (`Zba`/`Zbb`/`Zbs`), `C` (`Zca`) | — |
+| **3** | `A` (`Zalrsc` + `Zaamo`), `B` (`Zba`/`Zbb`/`Zbs`), `C` (`Zca`) | [phase-v2-3-isa.md](phases/phase-v2-3-isa.md) |
 | **4** | FreeRTOS or Zephyr demo; per-profile `make equiv` and `synth-top` baselines | — |
 | **5** | Stretch: `Zkr` entropy, debug (`Sdext`/`Sdtrig`), `F`/`D`, `S` + `Sv32` | — |
 
