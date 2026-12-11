@@ -7,7 +7,7 @@ module riscv_cpu
     parameter bit ENABLE_M    = 1'b1,   // RV32M multiply/divide
     parameter bit ENABLE_PAC  = 1'b1,   // pointer authentication (custom-0, keys 0x7C0-0x7C7)
     parameter bit ENABLE_KTRR = 1'b1,   // kernel text read-only region (0x7C8-0x7CA)
-    parameter int PMP_ENTRIES = 4,      // physical memory protection entries
+    parameter int PMP_ENTRIES = 4,      // physical memory protection entries, 0..4
     parameter bit ENABLE_MTE  = 1'b1,   // memory tagging (custom-1, 0x7CB-0x7CE)
     parameter bit ENABLE_EMTE = 1'b1,   // sync/strict/poison tagging (needs MTE)
     parameter bit ENABLE_APRR = 1'b1,   // per-entry permission overlay (needs PMP)
@@ -34,8 +34,8 @@ module riscv_cpu
     if ((ENABLE_APRR || ENABLE_SPRR) && PMP_ENTRIES == 0) begin : g_cfg_overlay
         $fatal(1, "riscv_cpu: ENABLE_APRR/ENABLE_SPRR need PMP_ENTRIES > 0");
     end
-    if (PMP_ENTRIES != 4) begin : g_cfg_pmp
-        $fatal(1, "riscv_cpu: only PMP_ENTRIES = 4 is supported so far");
+    if (PMP_ENTRIES < 0 || PMP_ENTRIES > 4) begin : g_cfg_pmp
+        $fatal(1, "riscv_cpu: PMP_ENTRIES must be 0..4");
     end
 
     logic [31:0] pc_next, pc_plus4, pc_target;

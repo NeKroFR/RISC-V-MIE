@@ -151,6 +151,15 @@ int main(void) {
     CSR(0x3A0, CFG_PMP > 0);
     CSR(0x3B0, CFG_PMP > 0); CSR(0x3B1, CFG_PMP > 1);
     CSR(0x3B2, CFG_PMP > 2); CSR(0x3B3, CFG_PMP > 3);
+    // pmpcfg0 is WARL to the entries that exist: a missing entry's byte reads 0. (A = NAPOT,
+    // RWX = 0, unlocked: binds U-mode only, and this runs in M.)
+    if (CFG_PMP > 0) {
+        uint32_t v, want = 0;
+        for (int k = 0; k < CFG_PMP; k++) want |= 0x18u << (8 * k);
+        __asm__ volatile("csrw 0x3A0, %1\ncsrr %0, 0x3A0\ncsrw 0x3A0, zero"
+                         : "=r"(v) : "r"(0x18181818u) : "memory");
+        check("  pmpcfg0 bytes", v, want);
+    }
 
     // MTE (custom-1). IRG and LDG (on a DMEM word) are harmless with MTE disabled at runtime;
     // STG is probed only when absent (present, it may recolor a granule).

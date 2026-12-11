@@ -131,8 +131,17 @@ module csr_unit
     logic [1:0]  mte_status;    // 0x7CD: b0 sticky fault, b1 was-store (HW-set, SW clear-only)
     logic [31:0] mte_fault_addr; // 0x7CE: first async-faulting stripped addr
 
-    assign pmpcfg0_out = (PMP_ENTRIES > 0) ? pmpcfg0 : 32'b0;   // no PMP: every entry OFF
-    assign pmpaddr_out = pmpaddr;
+    // Entries past PMP_ENTRIES don't exist: their pmpcfg0 bytes read 0 and are not writable
+    // (WARL), their pmpaddr reads 0 (and traps as an unknown CSR), so pmp_unit sees them OFF.
+    // With no entries at all U-mode is unrestricted, as for a core without PMP.
+    function automatic logic [31:0] pmp_cfg_mask(input int n);
+        for (int k = 0; k < 4; k++) pmp_cfg_mask[8*k +: 8] = (k < n) ? 8'hFF : 8'h00;
+    endfunction
+    localparam logic [31:0] PMP_CFG_MASK = pmp_cfg_mask(PMP_ENTRIES);
+    assign pmpcfg0_out = pmpcfg0 & PMP_CFG_MASK;
+    for (genvar k = 0; k < 4; k++) begin : g_pmpaddr_out
+        assign pmpaddr_out[k] = (k < PMP_ENTRIES) ? pmpaddr[k] : 32'b0;
+    end
     assign pac_ia_key_out = ENABLE_PAC ? {pac_ia_key[3], pac_ia_key[2], pac_ia_key[1], pac_ia_key[0]} : 128'b0;
     assign pac_da_key_out = ENABLE_PAC ? {pac_da_key[3], pac_da_key[2], pac_da_key[1], pac_da_key[0]} : 128'b0;
     assign ktrr_base_out  = ktrr_base;
@@ -156,10 +165,10 @@ module csr_unit
             12'h342: csr_rdata = mcause;
             12'h343: csr_rdata = mtval;
             12'h3A0: csr_rdata = pmpcfg0_out;
-            12'h3B0: csr_rdata = pmpaddr[0];
-            12'h3B1: csr_rdata = pmpaddr[1];
-            12'h3B2: csr_rdata = pmpaddr[2];
-            12'h3B3: csr_rdata = pmpaddr[3];
+            12'h3B0: csr_rdata = pmpaddr_out[0];
+            12'h3B1: csr_rdata = pmpaddr_out[1];
+            12'h3B2: csr_rdata = pmpaddr_out[2];
+            12'h3B3: csr_rdata = pmpaddr_out[3];
             12'h7C0: csr_rdata = ENABLE_PAC ? pac_ia_key[0] : 32'b0;
             12'h7C1: csr_rdata = ENABLE_PAC ? pac_ia_key[1] : 32'b0;
             12'h7C2: csr_rdata = ENABLE_PAC ? pac_ia_key[2] : 32'b0;
@@ -249,8 +258,8 @@ module csr_unit
     assign en_mscratch    = (csr_go & (csr_addr == 12'h340)) & ~exc_valid;
     for (genvar i = 0; i < 4; i++) begin : g_csr_en
         // PMP config: locked bytes are read-only.
-        assign en_pmpcfg[i]  = (csr_go & (csr_addr == 12'h3A0) & ~pmpcfg0[8*i+7]) & ~exc_valid;
-        assign en_pmpaddr[i] = (csr_go & (csr_addr == 12'(12'h3B0 + i)) & ~pmpaddr_locked[i]) & ~exc_valid;
+        assign en_pmpcfg[i]  = (i < PMP_ENTRIES) & (csr_go & (csr_addr == 12'h3A0) & ~pmpcfg0[8*i+7]) & ~exc_valid;
+        assign en_pmpaddr[i] = (i < PMP_ENTRIES) & (csr_go & (csr_addr == 12'(12'h3B0 + i)) & ~pmpaddr_locked[i]) & ~exc_valid;
         assign en_iakey[i]   = (csr_go & (csr_addr == 12'(12'h7C0 + i))) & ~exc_valid;
         assign en_dakey[i]   = (csr_go & (csr_addr == 12'(12'h7C4 + i))) & ~exc_valid;
     end
