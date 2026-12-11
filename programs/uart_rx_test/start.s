@@ -75,7 +75,20 @@ exit_handler:
 normal_return:
     # Advance mepc past trapping instruction
     csrr t0, mepc
+.if RVC   # compressed code (common.mk): skip the trapping instruction by its length, 2 or 4
+    addi sp, sp, -4
+    sw t1, 0(sp)
+    lhu t1, 0(t0)
+    andi t1, t1, 3
+    xori t1, t1, 3
+    addi t0, t0, 2
+    bnez t1, 97f
+    addi t0, t0, 2
+97: lw t1, 0(sp)
+    addi sp, sp, 4
+.else
     addi t0, t0, 4
+.endif
     csrw mepc, t0
 
 trap_done:

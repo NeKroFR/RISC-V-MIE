@@ -7,6 +7,10 @@
 # libgcc is linked so that C code still multiplies and divides (in software) without M.
 
 MARCH      ?= rv32im_zicsr
+# A program that must stay 32-bit (it reads its own instruction words) sets NO_RVC = 1.
+ifeq ($(NO_RVC),1)
+override MARCH := $(shell echo '$(MARCH)' | sed 's/^\(rv32[a-z]*\)c/\1/')
+endif
 CFG_CFLAGS ?=
 
 OBJS     := $(SRCS:.c=.o)
@@ -17,6 +21,11 @@ OBJCOPY  := riscv64-unknown-elf-objcopy
 
 CFLAGS   := -march=$(MARCH) -mabi=ilp32 -ffreestanding -nostdlib -Os -Wall -Wextra
 CFLAGS   += -mno-relax $(CFG_CFLAGS)
+# Compressed code (C in MARCH's single-letter part): start.s's trap handlers then skip a
+# trapping instruction by its length, 2 or 4, rather than 4 (.if RVC). A program that must
+# stay 32-bit sets NO_RVC = 1 (above).
+RVC      := $(if $(findstring c,$(word 1,$(subst _, ,$(MARCH)))),1,0)
+CFLAGS   += -Wa,--defsym,RVC=$(RVC)
 LDFLAGS  := -T linker.ld -Wl,--no-relax -Wl,-m,elf32lriscv
 LDLIBS   := -lgcc
 

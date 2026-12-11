@@ -56,12 +56,27 @@ exit_handler:
 normal_return:
     # Advance mepc past trapping instruction
     csrr t0, mepc
+.if RVC   # compressed code (common.mk): skip the trapping instruction by its length, 2 or 4
+    addi sp, sp, -4
+    sw t1, 0(sp)
+    lhu t1, 0(t0)
+    andi t1, t1, 3
+    xori t1, t1, 3
+    addi t0, t0, 2
+    bnez t1, 97f
+    addi t0, t0, 2
+97: lw t1, 0(sp)
+    addi sp, sp, 4
+.else
     addi t0, t0, 4
+.endif
     csrw mepc, t0
     j trap_done
 
 # --- Vectored mtvec (BASE = vec_table, MODE = 1): each used entry notes its index at
 # 0x800001F0 (LAST_VEC) and goes to the common handler; exceptions land on entry 0.
+.option push
+.option norvc   # every entry is one 4-byte jump (BASE + 4 * code)
 .balign 64
 .global vec_table
 vec_table:
@@ -81,6 +96,7 @@ vec_table:
     j vec_bad
     j vec_bad
     j vec_bad
+.option pop
 vec_exc: addi sp, sp, -8
     sw t0, 0(sp)
     li t0, 0xEE
