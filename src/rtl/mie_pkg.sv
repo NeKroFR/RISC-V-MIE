@@ -48,8 +48,9 @@ package mie_pkg;
 
     // CSR addresses this core recognizes; anything else traps illegal (audit F11) instead of
     // reading 0 / swallowing the write, so absent optional CSRs (counters, triggers) can't
-    // masquerade as present. Includes the mandatory M-mode CSRs whose value is fixed 0 here
-    // (misa, mie, mip, m*id) -- those must read 0, not trap. Mirror the csr_unit read mux.
+    // masquerade as present. Includes the mandatory M-mode CSRs whose value is fixed here
+    // (misa from the configuration; mie, mip, m*id read 0) -- those must not trap. Mirror the
+    // csr_unit read mux.
     // A feature built without (v2 config parameters) has no CSRs: they trap like any other
     // unknown address, so software can't mistake the feature for present.
     function automatic logic is_known_csr(input logic [11:0] addr, input int pmp_n,

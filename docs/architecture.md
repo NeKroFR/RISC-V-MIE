@@ -155,6 +155,7 @@ set by hardware, grey reads 0.
 | Address | Name | What |
 |---------|------|------|
 | `0x300` | mstatus | MIE, MPIE, MPP (below) |
+| `0x301` | misa | read-only: RV32, I, U, M if built in, X if PAC/MTE/GXF is |
 | `0x305` | mtvec | trap vector (reset `0x100`, direct mode only) |
 | `0x340` | mscratch | scratch for trap handlers |
 | `0x341` | mepc | trapping PC |
@@ -186,9 +187,10 @@ set by hardware, grey reads 0.
 - `MPP` only takes `00` (U) or `11` (M). Writing `01` or `10` keeps the old value.
 - Bit 13 (`MPG`) is retired and reads 0.
 - `mtvec` mode bits always read `00`.
-- Any CSR not listed here (and not one of the mandatory read-only ones: `misa`, `mie`, `mip`,
+- Any CSR not listed here (and not one of the mandatory read-only ones: `mie`, `mip`,
   `mvendorid`, `marchid`, `mimpid`, `mhartid`, which read 0) is an illegal instruction.
-  Missing counters never pretend to exist.
+  Missing counters never pretend to exist, and neither do the CSRs of a feature the core
+  was built without.
 
 ## Security features
 

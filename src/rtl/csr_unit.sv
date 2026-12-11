@@ -3,6 +3,7 @@ module csr_unit
 #(
     // v2 config: a feature built without keeps its registers at their reset values (so
     // synthesis drops them) and reads 0; its CSR addresses trap upstream (is_known_csr).
+    parameter bit ENABLE_M    = 1'b1,
     parameter int PMP_ENTRIES = 4,
     parameter bit ENABLE_PAC  = 1'b1,
     parameter bit ENABLE_KTRR = 1'b1,
@@ -155,10 +156,17 @@ module csr_unit
 
     localparam [31:0] MTVEC_RESET = 32'h00000100;
 
+    // misa (read-only; writes are ignored, which WARL allows): MXL = 1 (RV32), I and U always,
+    // M when built in, X (non-standard extensions) when any custom-opcode feature is.
+    localparam logic [31:0] MISA = (32'd1 << 30) | (32'd1 << 8) | (32'd1 << 20)
+                                 | (ENABLE_M ? (32'd1 << 12) : 32'd0)
+                                 | ((ENABLE_PAC || ENABLE_MTE || ENABLE_GXF) ? (32'd1 << 23) : 32'd0);
+
     // CSR read
     always_comb begin
         case (csr_addr)
             12'h300: csr_rdata = mstatus;
+            12'h301: csr_rdata = MISA;
             12'h305: csr_rdata = mtvec;
             12'h340: csr_rdata = mscratch;
             12'h341: csr_rdata = mepc;
