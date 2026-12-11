@@ -12,7 +12,8 @@ module riscv_cpu
     parameter bit ENABLE_EMTE = 1'b1,   // sync/strict/poison tagging (needs MTE)
     parameter bit ENABLE_APRR = 1'b1,   // per-entry permission overlay (needs PMP)
     parameter bit ENABLE_SPRR = 1'b1,   // permission-index remap (needs PMP)
-    parameter bit ENABLE_GXF  = 1'b1    // guarded execution (custom-2, 0x7D1-0x7D7)
+    parameter bit ENABLE_GXF  = 1'b1,   // guarded execution (custom-2, 0x7D1-0x7D7)
+    parameter bit ENABLE_ZIFENCEI = 1'b1    // FENCE.I (a no-op here: no instruction cache)
 ) (
     input logic clk,
     input logic reset,
@@ -161,7 +162,8 @@ module riscv_cpu
     end
 
     controller #(
-        .ENABLE_M(ENABLE_M), .ENABLE_PAC(ENABLE_PAC), .ENABLE_MTE(ENABLE_MTE), .ENABLE_GXF(ENABLE_GXF)
+        .ENABLE_M(ENABLE_M), .ENABLE_PAC(ENABLE_PAC), .ENABLE_MTE(ENABLE_MTE), .ENABLE_GXF(ENABLE_GXF),
+        .ENABLE_ZIFENCEI(ENABLE_ZIFENCEI)
     ) ctrl (
         .opcode(instr[6:0]),
         .funct3(instr[14:12]),

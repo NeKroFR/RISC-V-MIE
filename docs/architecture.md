@@ -23,6 +23,7 @@ nothing commits and the core traps.
 | RV32I | ADD, SUB, AND, OR, XOR, SLL, SRL, SRA, SLT, SLTU + immediate forms, LB/H/W/BU/HU, SB/H/W, BEQ/NE/LT/GE/LTU/GEU, JAL, JALR, LUI, AUIPC, ECALL, EBREAK, FENCE (no-op), MRET |
 | RV32M | MUL, MULH, MULHSU, MULHU (2 cycles), DIV, DIVU, REM, REMU (9 cycles) |
 | Zicsr | CSRRW, CSRRS, CSRRC, CSRRWI, CSRRSI, CSRRCI |
+| Zifencei | FENCE.I (a no-op: no cache, and a store to IMEM is visible to the next fetch) |
 | custom-0 (PAC) | PACIA, PACDA, AUTIA, AUTDA |
 | custom-1 (MTE) | IRG, STG, LDG |
 | custom-2 (GXF) | genter, gexit, gret |
@@ -31,7 +32,7 @@ nothing commits and the core traps.
 
 The optional features are parameters on `Top` (passed to `riscv_cpu`): `ENABLE_M`,
 `ENABLE_PAC`, `ENABLE_KTRR`, `PMP_ENTRIES` (0 to 4), `ENABLE_MTE`, `ENABLE_EMTE`,
-`ENABLE_APRR`, `ENABLE_SPRR`, `ENABLE_GXF`. All default to on. Profiles are in `configs/`.
+`ENABLE_APRR`, `ENABLE_SPRR`, `ENABLE_GXF`, `ENABLE_ZIFENCEI`. All default to on. Profiles are in `configs/`.
 
 ![Configuration](./img/config.svg)
 

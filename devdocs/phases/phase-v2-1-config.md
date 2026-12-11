@@ -74,7 +74,8 @@ elaboration with an error.
 5. Profiles, `CONFIG=`, `-march`, `requires` files, `make test-configs` (all profiles).
 6. Docs: README feature table + "build your core" section, architecture.md, a config figure.
 
-Then `Zifencei` and `Zicntr`, each with its own parameter.
+Then `Zifencei` (done: `ENABLE_ZIFENCEI`, `fencei_test`) and `Zicntr`, each with its own
+parameter.
 
 ## Checks per step
 

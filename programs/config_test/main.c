@@ -36,6 +36,9 @@
 #ifndef CFG_GXF
 #define CFG_GXF 1
 #endif
+#ifndef CFG_ZIFENCEI
+#define CFG_ZIFENCEI 1
+#endif
 
 #define UART_ADDR     (*(volatile uint32_t *)0x40000000)
 #define TRAP_MCAUSE   (*(volatile uint32_t *)0x80000100)   // written by start.s's handler
@@ -113,7 +116,7 @@ int main(void) {
     print(" KTRR="); print_hex(CFG_KTRR); print(" PMP="); print_hex(CFG_PMP);
     print(" MTE="); print_hex(CFG_MTE); print(" EMTE="); print_hex(CFG_EMTE);
     print(" APRR="); print_hex(CFG_APRR); print(" SPRR="); print_hex(CFG_SPRR);
-    print(" GXF="); print_hex(CFG_GXF); print("\n");
+    print(" GXF="); print_hex(CFG_GXF); print(" ZIFENCEI="); print_hex(CFG_ZIFENCEI); print("\n");
 
     // The base CSRs are always there.
     print("[base]\n");
@@ -136,6 +139,7 @@ int main(void) {
     // MISC-MEM: FENCE runs; the reserved funct3 values (010-111) are illegal on every build.
     print("[MISC-MEM]\n");
     PROBE("  fence",          1, "fence");
+    PROBE("  fence.i",        CFG_ZIFENCEI, ".insn i 0x0F, 1, x0, x0, 0");
     PROBE("  misc-mem f3=010", 0, ".insn i 0x0F, 2, x0, x0, 0");
     PROBE("  misc-mem f3=111", 0, ".insn i 0x0F, 7, x0, x0, 0");
 

@@ -51,6 +51,7 @@ CSRs trap as illegal instructions, and `misa` reports what is there.
 | `ENABLE_APRR` | 1 | per-entry permission mask (needs PMP) |
 | `ENABLE_SPRR` | 1 | permission remap (needs PMP) |
 | `ENABLE_GXF` | 1 | guarded execution |
+| `ENABLE_ZIFENCEI` | 1 | FENCE.I |
 
 Ready-made profiles live in `configs/`. Size and depth from `make synth-top CONFIG=...` (2-input
 gates and flops, the MTE tag RAM counted as flops; relative numbers, not a real library):
@@ -58,7 +59,7 @@ gates and flops, the MTE tag RAM counted as flops; relative numbers, not a real 
 | Profile | Contents | Cells | Logic levels |
 | ------- | -------- | ----: | -----------: |
 | `full` | everything | 104,186 | 40 |
-| `mcu` | RV32IM, 4 PMP entries, KTRR | 41,492 | 39 |
+| `mcu` | RV32IM + Zifencei, 4 PMP entries, KTRR | 41,492 | 39 |
 | `rv32im` | RV32IM | 36,866 | 37 |
 | `minimal` | RV32I + Zicsr, M/U modes | 15,737 | 36 |
 

@@ -3,7 +3,8 @@ module controller #(
     parameter bit ENABLE_M   = 1'b1,
     parameter bit ENABLE_PAC = 1'b1,
     parameter bit ENABLE_MTE = 1'b1,
-    parameter bit ENABLE_GXF = 1'b1
+    parameter bit ENABLE_GXF = 1'b1,
+    parameter bit ENABLE_ZIFENCEI = 1'b1
 ) (
     input logic [6:0] opcode,
     input logic [2:0] funct3,
@@ -117,10 +118,10 @@ module controller #(
                 result_src = 4'b0100;
             end
             7'b0001111: begin // MISC-MEM
-                // FENCE (funct3 000) and FENCE.I (001) are no-ops: one instruction at a time, no
-                // cache, and a store to IMEM is visible to the very next fetch. The other funct3
-                // values are reserved: illegal, like any other unused encoding (F10).
-                if (funct3 != 3'b000 && funct3 != 3'b001)
+                // FENCE (funct3 000) and FENCE.I (001, with Zifencei) are no-ops: one instruction
+                // at a time, no cache, and a store to IMEM is visible to the very next fetch. The
+                // other funct3 values are reserved: illegal, like any other unused encoding (F10).
+                if (funct3 != 3'b000 && !(ENABLE_ZIFENCEI && funct3 == 3'b001))
                     trap_cause = 4'd2;
             end
             7'b1110011: begin // system (ecall, ebreak, mret, csr)

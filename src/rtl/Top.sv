@@ -10,7 +10,8 @@ module Top #(
     parameter bit ENABLE_EMTE = 1'b1,
     parameter bit ENABLE_APRR = 1'b1,
     parameter bit ENABLE_SPRR = 1'b1,
-    parameter bit ENABLE_GXF  = 1'b1
+    parameter bit ENABLE_GXF  = 1'b1,
+    parameter bit ENABLE_ZIFENCEI = 1'b1
 ) (
     input logic clk,
     input logic reset,
@@ -116,7 +117,8 @@ module Top #(
     riscv_cpu #(
         .ENABLE_M(ENABLE_M), .ENABLE_PAC(ENABLE_PAC), .ENABLE_KTRR(ENABLE_KTRR),
         .PMP_ENTRIES(PMP_ENTRIES), .ENABLE_MTE(ENABLE_MTE), .ENABLE_EMTE(ENABLE_EMTE),
-        .ENABLE_APRR(ENABLE_APRR), .ENABLE_SPRR(ENABLE_SPRR), .ENABLE_GXF(ENABLE_GXF)
+        .ENABLE_APRR(ENABLE_APRR), .ENABLE_SPRR(ENABLE_SPRR), .ENABLE_GXF(ENABLE_GXF),
+        .ENABLE_ZIFENCEI(ENABLE_ZIFENCEI)
     ) cpu (
         .clk(clk),
         .reset(reset),

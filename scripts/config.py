@@ -12,15 +12,15 @@
 #   config.py <name> missing <file>   print the `requires` tokens the build lacks (none: empty)
 #   config.py list              the profiles
 #
-# Feature tokens (for programs/<name>/requires): m pac ktrr mte emte aprr sprr gxf, and pmpN
-# (at least N PMP entries).
+# Feature tokens (for programs/<name>/requires): m pac ktrr mte emte aprr sprr gxf zifencei,
+# and pmpN (at least N PMP entries).
 import os
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULTS = {"ENABLE_M": 1, "ENABLE_PAC": 1, "ENABLE_KTRR": 1, "PMP_ENTRIES": 4,
             "ENABLE_MTE": 1, "ENABLE_EMTE": 1, "ENABLE_APRR": 1, "ENABLE_SPRR": 1,
-            "ENABLE_GXF": 1}
+            "ENABLE_GXF": 1, "ENABLE_ZIFENCEI": 1}
 
 
 def load(name):
@@ -79,7 +79,8 @@ def main():
         print(" ".join(f"-DCFG_{k[len('ENABLE_'):] if k.startswith('ENABLE_') else 'PMP'}={v}"
                        for k, v in p.items()))
     elif what == "march":
-        print("rv32im_zicsr" if p["ENABLE_M"] else "rv32i_zicsr")
+        print(("rv32im" if p["ENABLE_M"] else "rv32i") + "_zicsr"
+              + ("_zifencei" if p["ENABLE_ZIFENCEI"] else ""))
     elif what == "features":
         print(" ".join(features(p)))
     elif what == "has":
