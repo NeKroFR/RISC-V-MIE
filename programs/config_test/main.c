@@ -133,6 +133,12 @@ int main(void) {
         check("  misa ignores writes", v2, want);
     }
 
+    // MISC-MEM: FENCE runs; the reserved funct3 values (010-111) are illegal on every build.
+    print("[MISC-MEM]\n");
+    PROBE("  fence",          1, "fence");
+    PROBE("  misc-mem f3=010", 0, ".insn i 0x0F, 2, x0, x0, 0");
+    PROBE("  misc-mem f3=111", 0, ".insn i 0x0F, 7, x0, x0, 0");
+
     // RV32M: all eight funct3 under funct7 = 0000001.
     print("[M]\n");
     PROBE("  mul",    CFG_M, ".insn r 0x33, 0, 1, t0, t0, t0");

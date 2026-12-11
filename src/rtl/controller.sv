@@ -116,7 +116,12 @@ module controller #(
                 reg_write = 1;
                 result_src = 4'b0100;
             end
-            7'b0001111: begin // fence (nop)
+            7'b0001111: begin // MISC-MEM
+                // FENCE (funct3 000) and FENCE.I (001) are no-ops: one instruction at a time, no
+                // cache, and a store to IMEM is visible to the very next fetch. The other funct3
+                // values are reserved: illegal, like any other unused encoding (F10).
+                if (funct3 != 3'b000 && funct3 != 3'b001)
+                    trap_cause = 4'd2;
             end
             7'b1110011: begin // system (ecall, ebreak, mret, csr)
                 if (funct3 == 3'b000) begin
