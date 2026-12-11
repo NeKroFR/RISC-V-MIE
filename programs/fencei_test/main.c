@@ -5,6 +5,8 @@
 #include <stdint.h>
 
 #define UART_ADDR (*(volatile uint32_t *)0x40000000)
+#define TRAP_MCAUSE (*(volatile uint32_t *)0x80000100)   // written by start.s's handler
+#define NO_TRAP     0xFFFFFFFFu
 
 void *memcpy(void *dest, const void *src, uint32_t n) {
     uint8_t *d = dest;
@@ -59,7 +61,9 @@ int main(void) {
     check("slot() before the patch", (uint32_t)slot(), 1);
 
     *code = LI_A0_42;
+    TRAP_MCAUSE = NO_TRAP;
     fence_i();
+    check("fence.i doesn't trap", TRAP_MCAUSE, NO_TRAP);
     check("patched word reads back", *code, LI_A0_42);
     check("slot() runs the patched code", (uint32_t)slot(), 42);
 
