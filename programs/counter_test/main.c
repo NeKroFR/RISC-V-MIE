@@ -8,6 +8,10 @@
 #ifndef CFG_GXF
 #define CFG_GXF 1
 #endif
+#ifndef CFG_IRQ
+#define CFG_IRQ 1
+#endif
+#define CLINT_MTIME_LO (*(volatile uint32_t *)0x0200BFF8)
 
 #define UART_ADDR     (*(volatile uint32_t *)0x40000000)
 #define TRAP_MCAUSE   (*(volatile uint32_t *)0x80000100)   // written by start.s's handler
@@ -141,9 +145,15 @@ int main(void) {
     check("minstret across a MUL", ib - ia, 3);
 #endif
 
-    // time reads the cycle counter (no separate timer yet).
+#if CFG_IRQ
+    // time reads the platform timer (CLINT mtime), one clock apart here.
+    __asm__ volatile("csrr %0, time\nlw %1, 0(%2)\n" : "=&r"(a), "=&r"(b) : "r"(&CLINT_MTIME_LO));
+    check("time is the CLINT's mtime", b - a, 1);
+#else
+    // time reads the cycle counter (no platform timer without interrupts).
     __asm__ volatile("csrr %0, cycle\ncsrr %1, time\n" : "=r"(a), "=r"(b));
     check("time is the cycle count", b - a, 1);
+#endif
 
     // A write wins over that cycle's increment, then counting resumes.
     __asm__ volatile("csrw minstret, %1\ncsrr %0, minstret\n" : "=r"(a) : "r"(100u));
@@ -216,7 +226,7 @@ int main(void) {
     check("U cycleh: no trap", u_probe(u_read_cycleh), NO_TRAP);
     check("U cycleh is mcycleh", U_VAL, 7);
     check("U timeh: no trap", u_probe(u_read_timeh), NO_TRAP);
-    check("U timeh is mcycleh", U_VAL, 7);
+    check("U timeh is the timer's high half", U_VAL, CFG_IRQ ? 0 : 7);
     check("U instreth: no trap", u_probe(u_read_instreth), NO_TRAP);
     check("U instreth is minstreth", U_VAL, 5);
     // ...and the high halves are gated like the low ones.

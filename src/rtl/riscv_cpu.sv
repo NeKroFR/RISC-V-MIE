@@ -14,7 +14,8 @@ module riscv_cpu
     parameter bit ENABLE_SPRR = 1'b1,   // permission-index remap (needs PMP)
     parameter bit ENABLE_GXF  = 1'b1,   // guarded execution (custom-2, 0x7D1-0x7D7)
     parameter bit ENABLE_ZIFENCEI = 1'b1,   // FENCE.I (a no-op here: no instruction cache)
-    parameter bit ENABLE_ZICNTR   = 1'b1    // cycle/time/instret counters (+ mcycle, minstret)
+    parameter bit ENABLE_ZICNTR   = 1'b1,   // cycle/time/instret counters (+ mcycle, minstret)
+    parameter bit ENABLE_IRQ      = 1'b1    // machine interrupts (mie/mip, the irq pins), WFI
 ) (
     input logic clk,
     input logic reset,
@@ -29,7 +30,8 @@ module riscv_cpu
     // not have one.
     output logic       mem_re,
     // Machine interrupt lines, level-sensitive, synchronous to clk, and the platform timer
-    // (read by the time CSR). The SoC drives them (Top: a CLINT and the UART); not used yet.
+    // (read by the time CSR). The SoC drives them (Top: a CLINT and the UART). Unused
+    // without ENABLE_IRQ.
     input  logic        irq_msip,   // software interrupt pending
     input  logic        irq_mtip,   // timer interrupt pending (mtime >= mtimecmp)
     input  logic        irq_meip,   // external interrupt pending
@@ -130,7 +132,9 @@ module riscv_cpu
     // Stall the whole pipeline while a multi-cycle unit is running (QARMA for PAC,
     // muldiv_unit for RV32M).
     logic stall;
-    assign stall = (is_pac & ~qarma_valid) | (is_muldiv & ~muldiv_valid);
+    // WFI waits here until an interrupt is pending and enabled in mie (is_wfi needs IRQ).
+    logic is_wfi, wfi_wake, irq_take;
+    assign stall = (is_pac & ~qarma_valid) | (is_muldiv & ~muldiv_valid) | (is_wfi & ~wfi_wake);
 
     // PC
     assign pc_plus4 = pc + 4;
@@ -170,7 +174,7 @@ module riscv_cpu
 
     controller #(
         .ENABLE_M(ENABLE_M), .ENABLE_PAC(ENABLE_PAC), .ENABLE_MTE(ENABLE_MTE), .ENABLE_GXF(ENABLE_GXF),
-        .ENABLE_ZIFENCEI(ENABLE_ZIFENCEI)
+        .ENABLE_ZIFENCEI(ENABLE_ZIFENCEI), .ENABLE_IRQ(ENABLE_IRQ)
     ) ctrl (
         .opcode(instr[6:0]),
         .funct3(instr[14:12]),
@@ -196,6 +200,7 @@ module riscv_cpu
         .is_genter(is_genter),
         .is_gexit(is_gexit),
         .is_gret(is_gret),
+        .is_wfi(is_wfi),
         .priv_mode(priv_mode)
     );
 
@@ -411,7 +416,10 @@ module riscv_cpu
     // in pmp_unit) at the final gate. Same function as hi9 | f_mte.
     logic exc_early;
     assign exc_early = hi4 | f_lmis | f_smis;
-    assign exc_valid = (exc_early | f_ktrr | f_mte) | pmp_data_fault;
+    // An interrupt (decided in csr_unit, from registers and pins: early) preempts the whole
+    // instruction, so it joins exc_valid ahead of every fault; the synchronous merge above and
+    // its cause are untouched (csr_unit records the interrupt cause instead).
+    assign exc_valid = (irq_take | exc_early | f_ktrr | f_mte) | pmp_data_fault;
 
     logic [4:0] ctrl_cause, pload_cause, pstore_cause;
     assign ctrl_cause   = (|trap_cause) ? {1'b0, trap_cause} : CAUSE_ILLEGAL;
@@ -456,7 +464,8 @@ module riscv_cpu
     csr_unit #(
         .ENABLE_M(ENABLE_M), .PMP_ENTRIES(PMP_ENTRIES), .ENABLE_PAC(ENABLE_PAC), .ENABLE_KTRR(ENABLE_KTRR),
         .ENABLE_MTE(ENABLE_MTE), .ENABLE_EMTE(ENABLE_EMTE), .ENABLE_APRR(ENABLE_APRR),
-        .ENABLE_SPRR(ENABLE_SPRR), .ENABLE_GXF(ENABLE_GXF), .ENABLE_ZICNTR(ENABLE_ZICNTR)
+        .ENABLE_SPRR(ENABLE_SPRR), .ENABLE_GXF(ENABLE_GXF), .ENABLE_ZICNTR(ENABLE_ZICNTR),
+        .ENABLE_IRQ(ENABLE_IRQ)
     ) csr (
         .clk(clk),
         .reset(reset),
@@ -482,6 +491,8 @@ module riscv_cpu
         .csr_rdata(csr_rdata),
         .priv_mode(priv_mode),
         .mcounteren_out(mcounteren),
+        .irq_msip(irq_msip), .irq_mtip(irq_mtip), .irq_meip(irq_meip), .mtime(mtime),
+        .is_wfi(is_wfi), .irq_take(irq_take), .wfi_wake(wfi_wake),
         .pmpcfg0_out(pmpcfg0),
         .pmpaddr_out(pmpaddr),
         .pac_ia_key_out(pac_ia_key),
@@ -698,9 +709,13 @@ module riscv_cpu
             trap_cause_merged == (perm_overlay ? CAUSE_PERM : CAUSE_STORE)));
     assert property (@(posedge clk) disable iff (reset)
         (~hi9 & f_mte) |-> (exc_valid && trap_cause_merged == CAUSE_MTE));
-    // Completeness: exc_valid fires iff some tier is asserted, and no fault => cause 0.
+    // Completeness: exc_valid fires iff an interrupt is taken or some tier is asserted, and no
+    // fault => cause 0.
     assert property (@(posedge clk) disable iff (reset)
-        exc_valid == (hi9 | f_mte));
+        exc_valid == (irq_take | hi9 | f_mte));
+    // Interrupts: never in guarded mode, never mid-stall, never on WFI itself.
+    assert property (@(posedge clk) disable iff (reset)
+        irq_take |-> (~gxf_g & ~stall & ~is_wfi));
     assert property (@(posedge clk) disable iff (reset)
         ~exc_valid |-> (trap_cause_merged == 5'd0));
     // A2: a STG whose granule is not write-permitted must trap (so the recolor is suppressed).

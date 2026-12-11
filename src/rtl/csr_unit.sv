@@ -12,7 +12,8 @@ module csr_unit
     parameter bit ENABLE_APRR = 1'b1,
     parameter bit ENABLE_SPRR = 1'b1,
     parameter bit ENABLE_GXF  = 1'b1,
-    parameter bit ENABLE_ZICNTR = 1'b1
+    parameter bit ENABLE_ZICNTR = 1'b1,
+    parameter bit ENABLE_IRQ    = 1'b1
 ) (
     input  logic        clk,
     input  logic        reset,
@@ -43,6 +44,13 @@ module csr_unit
 
     output logic [1:0]  priv_mode,  // 11=M, 00=U
     output logic [2:0]  mcounteren_out, // Zicntr: U-mode may read cycle (b0), time (b1), instret (b2)
+
+    // Machine interrupts (ENABLE_IRQ): the pins, the platform timer, and the decision.
+    input  logic        irq_msip, irq_mtip, irq_meip,
+    input  logic [63:0] mtime,
+    input  logic        is_wfi,
+    output logic        irq_take,   // take an interrupt instead of this instruction (into exc_valid)
+    output logic        wfi_wake,   // some interrupt is pending and enabled in mie (WFI completes)
 
     output logic [31:0] pmpcfg0_out,
     output logic [31:0] pmpaddr_out [4],
@@ -170,6 +178,25 @@ module csr_unit
     // the kernel could read how many instructions and cycles a guarded call took, and so its
     // secret-dependent control flow. genter itself counts (it runs at G = 0).
     // to a counter half wins over that cycle's increment. Without Zicntr, all constant 0.
+    // Machine interrupts. mie (MSIE b3, MTIE b7, MEIE b11) is WARL, reset 0; mip's MSIP/MTIP/
+    // MEIP follow the pins and ignore writes. An interrupt is taken when one is pending and
+    // enabled in mie, and globally enabled: mstatus.MIE in M-mode, always in U-mode. Never
+    // while G = 1: guarded code runs with interrupts off, so the kernel never sees a guarded
+    // PC or state; a pending one is taken at the first instruction after gexit. Never during
+    // a stall (B1: the stalled instruction finishes, is then preempted, and runs again after
+    // mret), and never on WFI itself: it completes and the interrupt is taken on the next
+    // instruction, so mepc = WFI + 4 (as the spec requires). Priority MEI > MSI > MTI.
+    // Built without IRQ: mie and mip read 0, nothing is ever taken.
+    logic [2:0] mie_r;          // {MEIE, MTIE, MSIE}
+    logic [2:0] mip_w, pend;    // {MEIP, MTIP, MSIP}
+    assign mip_w    = ENABLE_IRQ ? {irq_meip, irq_mtip, irq_msip} : 3'b0;
+    assign pend     = mip_w & (ENABLE_IRQ ? mie_r : 3'b0);
+    assign wfi_wake = |pend;
+    assign irq_take = ENABLE_IRQ & (|pend) & (mstatus[3] | (priv_mode == 2'b00))
+                    & ~G_on & ~stall & ~is_wfi;
+    logic [3:0] irq_code;
+    assign irq_code = pend[2] ? 4'd11 : (pend[0] ? 4'd3 : 4'd7);
+
     logic [63:0] mcycle, minstret;
     logic [2:0]  mcounteren;
     logic        inhibit_cy, inhibit_ir;
@@ -229,8 +256,13 @@ module csr_unit
             CSR_GXF_TVAL:  csr_rdata = ENABLE_GXF ? gxf_tval : 32'b0;
             12'h306:            csr_rdata = {29'b0, mcounteren_out};
             12'h320:            csr_rdata = ENABLE_ZICNTR ? {29'b0, inhibit_ir, 1'b0, inhibit_cy} : 32'b0;
-            12'hB00, 12'hC00, 12'hC01: csr_rdata = ENABLE_ZICNTR ? mcycle[31:0]    : 32'b0;
-            12'hB80, 12'hC80, 12'hC81: csr_rdata = ENABLE_ZICNTR ? mcycle[63:32]   : 32'b0;
+            12'hB00, 12'hC00: csr_rdata = ENABLE_ZICNTR ? mcycle[31:0]  : 32'b0;
+            12'hB80, 12'hC80: csr_rdata = ENABLE_ZICNTR ? mcycle[63:32] : 32'b0;
+            // time: the platform timer with interrupts (CLINT mtime), else the cycle count.
+            12'hC01: csr_rdata = !ENABLE_ZICNTR ? 32'b0 : (ENABLE_IRQ ? mtime[31:0]  : mcycle[31:0]);
+            12'hC81: csr_rdata = !ENABLE_ZICNTR ? 32'b0 : (ENABLE_IRQ ? mtime[63:32] : mcycle[63:32]);
+            12'h304: csr_rdata = ENABLE_IRQ ? {20'b0, mie_r[2], 3'b0, mie_r[1], 3'b0, mie_r[0], 3'b0} : 32'b0;
+            12'h344: csr_rdata = {20'b0, mip_w[2], 3'b0, mip_w[1], 3'b0, mip_w[0], 3'b0};
             12'hB02, 12'hC02:          csr_rdata = ENABLE_ZICNTR ? minstret[31:0]  : 32'b0;
             12'hB82, 12'hC82:          csr_rdata = ENABLE_ZICNTR ? minstret[63:32] : 32'b0;
             default: csr_rdata = 32'b0;
@@ -320,6 +352,8 @@ module csr_unit
     assign en_gxf_tvec    = (csr_go & (csr_addr == CSR_GXF_TVEC) & ~protect_on) & ~exc_valid;
     assign en_gxf_protect = (csr_go & (csr_addr == CSR_GXF_CTRL) & ~protect_on) & ~exc_valid; // write-once
 
+    logic en_mie;
+    assign en_mie = ENABLE_IRQ & (csr_go & (csr_addr == 12'h304)) & ~exc_valid;
     logic en_mcountinhibit;
     assign en_mcountinhibit = ENABLE_ZICNTR & (csr_go & (csr_addr == 12'h320)) & ~exc_valid;
     logic en_mcounteren, en_mcycle_lo, en_mcycle_hi, en_minstret_lo, en_minstret_hi;
@@ -361,8 +395,11 @@ module csr_unit
     assign en_mcause = exc_valid ? (go & ~g_trap) : (csr_go & (csr_addr == 12'h342));
     assign en_mtval  = exc_valid ? (go & ~g_trap) : (csr_go & (csr_addr == 12'h343));
     assign nx_mepc   = exc_valid ? pc_current : csr_new_val;
-    assign nx_mcause = exc_valid ? {27'b0, g_double ? CAUSE_GXF_DOUBLE : trap_cause} : csr_new_val;
-    assign nx_mtval  = exc_valid ? trap_val : csr_new_val;
+    // An interrupt (never under G, so never g_double) records {1, code} and mtval 0.
+    assign nx_mcause = exc_valid ? (irq_take ? {1'b1, 27'b0, irq_code}
+                                             : {27'b0, g_double ? CAUSE_GXF_DOUBLE : trap_cause})
+                                 : csr_new_val;
+    assign nx_mtval  = exc_valid ? (irq_take ? 32'b0 : trap_val) : csr_new_val;
 
     // Privilege: M on a kernel trap, MPP on mret, the saved mode on gexit.
     logic       en_priv;
@@ -458,7 +495,9 @@ module csr_unit
             mcounteren <= 3'b0;
             inhibit_cy <= 1'b0;
             inhibit_ir <= 1'b0;
+            mie_r      <= 3'b0;
         end else begin
+            if (en_mie) mie_r <= {csr_new_val[11], csr_new_val[7], csr_new_val[3]};
             if (ENABLE_ZICNTR) begin
                 if (en_mcycle_lo)      mcycle <= {mcycle_inc[63:32], csr_new_val};
                 else if (en_mcycle_hi) mcycle <= {csr_new_val, mcycle_inc[31:0]};

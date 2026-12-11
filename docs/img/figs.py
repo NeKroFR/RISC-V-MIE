@@ -169,6 +169,8 @@ def memory_map():
     rows = [  # (addr, label, sub, kind, height)
         ("0x0000_0000", "IMEM  64 KiB", "code, loaded from imem.hex\nKTRR / PROTECT can lock it", "rw", 70),
         (None, "unmapped", "", "res", 26),
+        ("0x0200_0000", "CLINT", "msip, mtimecmp, mtime (timer)", "ro", 44),
+        (None, "unmapped", "", "res", 26),
         ("0x1000_0000", "EXIT", "store = stop, value = exit code", "mux", 44),
         (None, "unmapped", "", "res", 26),
         ("0x4000_0000", "UART", "+0 data (TX / RX)   +4 status", "ro", 44),

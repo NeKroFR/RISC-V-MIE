@@ -25,6 +25,7 @@ nothing commits and the core traps.
 | Zicsr | CSRRW, CSRRS, CSRRC, CSRRWI, CSRRSI, CSRRCI |
 | Zifencei | FENCE.I (a no-op: no cache, and a store to IMEM is visible to the next fetch) |
 | Zicntr | RDCYCLE, RDTIME, RDINSTRET (+ high halves) |
+| Machine mode | MRET; WFI (waits for an interrupt; a no-op without `ENABLE_IRQ`) |
 | custom-0 (PAC) | PACIA, PACDA, AUTIA, AUTDA |
 | custom-1 (MTE) | IRG, STG, LDG |
 | custom-2 (GXF) | genter, gexit, gret |
@@ -33,8 +34,8 @@ nothing commits and the core traps.
 
 The optional features are parameters on `Top` (passed to `riscv_cpu`): `ENABLE_M`,
 `ENABLE_PAC`, `ENABLE_KTRR`, `PMP_ENTRIES` (0 to 4), `ENABLE_MTE`, `ENABLE_EMTE`,
-`ENABLE_APRR`, `ENABLE_SPRR`, `ENABLE_GXF`, `ENABLE_ZIFENCEI`, `ENABLE_ZICNTR`. All default
-to on. Profiles are in `configs/`.
+`ENABLE_APRR`, `ENABLE_SPRR`, `ENABLE_GXF`, `ENABLE_ZIFENCEI`, `ENABLE_ZICNTR`,
+`ENABLE_IRQ`. All default to on. Profiles are in `configs/`.
 
 ![Configuration](./img/config.svg)
 
@@ -89,6 +90,9 @@ compare on their own comparator. Both exist only to shorten the critical path.
 | Address | Size | What |
 |---------|------|------|
 | `0x0000_0000` | 64 KiB | IMEM. Writable until KTRR or GXF PROTECT locks it |
+| `0x0200_0000` | 4 B | CLINT `msip`: bit 0 raises the software interrupt (`ENABLE_IRQ`) |
+| `0x0200_4000` | 8 B | CLINT `mtimecmp` (reset all ones): the timer interrupt is pending while `mtime >= mtimecmp` |
+| `0x0200_BFF8` | 8 B | CLINT `mtime`: counts every clock, writable; the `time` CSR reads it |
 | `0x1000_0000` | 4 B | EXIT. A store ends the simulation, the value is the exit code |
 | `0x4000_0000` | 4 B | UART data. Store sends a byte, load reads the received byte |
 | `0x4000_0004` | 4 B | UART status. Bit 0: byte received. Bit 5: TX ready (always 1) |
@@ -98,7 +102,13 @@ The MTE tag RAM is not in this map. It is a separate array inside `mte_unit.sv`.
 
 **UART.** To receive, poll status bit 0, then load the data register. Only a load that commits
 consumes the byte. A load the core refuses (PMP, KTRR, MTE, misaligned...) leaves it pending,
-so a denied U-mode read can't steal input from M-mode. Input comes from stdin, non-blocking.
+so a denied U-mode read can't steal input from M-mode. Input comes from stdin, non-blocking. With `ENABLE_IRQ`, a waiting byte is
+the machine external interrupt (MEIP); reading it clears the interrupt.
+
+**CLINT.** `src/rtl/clint.sv`, a SoC block outside the core (SiFive layout, one hart). It
+drives the core's `irq_msip`/`irq_mtip` pins and its `mtime` input; `mtip` is registered, so
+it rises one clock after `mtime` reaches `mtimecmp`. Like any MMIO, U-mode reaches it only
+through PMP. Built without `ENABLE_IRQ` there is no CLINT and the region reads 0.
 
 **Linker layout.** Code starts at `0x0000_0000` with `_start`. In DMEM, the first 1 KiB is
 reserved for fixed-address test words (the trap mailbox at `0x100`-`0x10F`). Then `.rodata`,
@@ -109,8 +119,9 @@ grows down.
 
 | | M-mode | U-mode |
 |---|---|---|
-| CSR access | yes | illegal instruction (2) |
+| CSR access | yes | only the counters, with their `mcounteren` bit; else illegal (2) |
 | MRET | yes | illegal instruction (2) |
+| WFI | waits for an interrupt | illegal instruction (2) with `ENABLE_IRQ` (no-op without) |
 | ECALL cause | 11 | 8 |
 | Memory | everything, unless a PMP entry is locked | checked by PMP |
 
@@ -139,6 +150,26 @@ priv <- MPP,  G <- 0
 mstatus: MIE <- MPIE, MPIE <- 1, MPP <- U
 PC   <- mepc
 ```
+
+**Interrupts** (`ENABLE_IRQ`). The software (MSI, code 3), timer (MTI, 7) and external (MEI,
+11) interrupts come in on pins, show in `mip` and are enabled per source in `mie`. One is taken
+when it is pending and enabled in `mie`, and enabled globally: `mstatus.MIE` in M-mode, always
+in U-mode. Priority MEI > MSI > MTI. It is taken instead of the next instruction, like a trap:
+`mepc` is that instruction (it runs after `mret`), `mcause` = `0x8000_0000 | code`, `mtval` = 0,
+then `mstatus`, `priv` and the PC move as above. Three rules keep it safe and simple:
+
+- **Never while `G` = 1.** Guarded code runs with interrupts off; a pending interrupt is taken
+  at the first instruction after `gexit`, with `mepc` = its return address. So an interrupt
+  never shows the kernel a guarded PC or guarded state, and the guarded trap path is
+  unchanged. A guarded routine that never exits starves interrupts (guarded code is the TCB).
+- **Never during a stall.** A PAC or mul/div finishes its cycles, is then preempted and runs
+  again after `mret`. Interrupt latency is at most the longest stall (9 cycles, DIV), and a
+  stream of DIVs can't starve an interrupt. Instruction latency still depends only on the opcode.
+- **Never on WFI itself.** WFI waits (stalls) until some interrupt is pending and enabled in
+  `mie`, even with `mstatus.MIE` = 0, then completes; the interrupt, if enabled, is taken at
+  the next instruction, so `mepc` = WFI + 4.
+
+`irq_test` checks each of these, plus priority, preemption of a stalled DIV, and U-mode.
 
 MRET never sets `G`. Only `genter` does. If a fault happens while PAC or mul/div is stalling
 the core, the trap waits for the stall to end, so the stalled instruction's state stays intact.
@@ -182,12 +213,14 @@ set by hardware, grey reads 0.
 | `0x300` | mstatus | MIE, MPIE, MPP (below) |
 | `0x301` | misa | read-only: RV32, I, U, M if built in, X if any MIE feature is |
 | `0x305` | mtvec | trap vector (reset `0x100`, direct mode only) |
+| `0x304` | mie | interrupt enables MSIE (b3), MTIE (b7), MEIE (b11); reset 0; reads 0 without `ENABLE_IRQ` |
 | `0x306` | mcounteren | which counters U-mode may read: CY, TM, IR (reset 0: none) |
 | `0x320` | mcountinhibit | stops mcycle (CY, b0) or minstret (IR, b2) counting; writes still land (reset 0) |
 | `0x340` | mscratch | scratch for trap handlers |
 | `0x341` | mepc | trapping PC |
 | `0x342` | mcause | trap cause |
 | `0x343` | mtval | trap value |
+| `0x344` | mip | pending MSIP (b3), MTIP (b7), MEIP (b11): follow the pins, writes ignored |
 | `0xB00`, `0xB80` | mcycle, mcycleh | clock count, 64 bits (stalls included; not while `G` = 1) |
 | `0xB02`, `0xB82` | minstret, minstreth | completed instructions, 64 bits (a trapped one doesn't count; nor guarded ones) |
 | `0xC00`-`0xC02`, `0xC80`-`0xC82` | cycle, time, instret (+h) | read-only copies for U-mode; `time` is the cycle count (no timer yet) |
@@ -220,8 +253,8 @@ set by hardware, grey reads 0.
 - Writing a read-only CSR (address bits [11:10] = `11`) is illegal; `csrr` (CSRRS/CSRRC with
   x0) is a pure read with no write side effects. U-mode reaches only user-level CSRs (the
   counters, with their `mcounteren` bit).
-- Any CSR not listed here (and not one of the mandatory read-only ones: `mie`, `mip`,
-  `mvendorid`, `marchid`, `mimpid`, `mhartid`, which read 0) is an illegal instruction.
+- Any CSR not listed here (and not one of the mandatory read-only ones: `mvendorid`,
+  `marchid`, `mimpid`, `mhartid`, which read 0) is an illegal instruction.
   Missing counters never pretend to exist, and neither do the CSRs of a feature the core
   was built without.
 

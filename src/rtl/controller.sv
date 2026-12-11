@@ -4,6 +4,7 @@ module controller #(
     parameter bit ENABLE_PAC = 1'b1,
     parameter bit ENABLE_MTE = 1'b1,
     parameter bit ENABLE_GXF = 1'b1,
+    parameter bit ENABLE_IRQ  = 1'b1,
     parameter bit ENABLE_ZIFENCEI = 1'b1
 ) (
     input logic [6:0] opcode,
@@ -30,6 +31,7 @@ module controller #(
     output logic is_genter,
     output logic is_gexit,
     output logic is_gret,
+    output logic is_wfi,      // M-mode WFI (with interrupts: waits for one to be pending)
     input  logic [1:0] priv_mode   // 11=M, 00=U
 );
     logic [1:0] alu_op;
@@ -54,6 +56,7 @@ module controller #(
         is_genter = 0;
         is_gexit = 0;
         is_gret = 0;
+        is_wfi = 0;
 
         case (opcode)
             7'b0000011: begin // load
@@ -137,7 +140,12 @@ module controller #(
                             if (priv_mode == 2'b11) is_mret = 1;
                             else trap_cause = 4'd2;      // mret illegal in U-mode
                         end
-                        12'h105: ;                       // wfi: a no-op (no interrupts yet)
+                        12'h105: begin                   // wfi
+                            // Without interrupts a no-op. With them, M-mode waits for one;
+                            // U-mode can't (the spec's bounded time limit, chosen as 0).
+                            if (ENABLE_IRQ && priv_mode != 2'b11) trap_cause = 4'd2;
+                            else is_wfi = ENABLE_IRQ;
+                        end
                         default: trap_cause = 4'd2;
                     endcase
                 end else if (funct3 == 3'b100) begin

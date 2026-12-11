@@ -12,7 +12,8 @@ module Top #(
     parameter bit ENABLE_SPRR = 1'b1,
     parameter bit ENABLE_GXF  = 1'b1,
     parameter bit ENABLE_ZIFENCEI = 1'b1,
-    parameter bit ENABLE_ZICNTR   = 1'b1
+    parameter bit ENABLE_ZICNTR   = 1'b1,
+    parameter bit ENABLE_IRQ      = 1'b1
 ) (
     input logic clk,
     input logic reset,
@@ -24,6 +25,11 @@ module Top #(
     localparam logic [31:0] UART_ADDR = 32'h4000_0000;
     localparam logic [31:0] UART_LSR  = 32'h4000_0004;
     localparam logic [31:0] EXIT_ADDR = 32'h1000_0000;
+    // CLINT (machine timer + software interrupt) at 0x0200_0000, with ENABLE_IRQ.
+
+    logic        clint_sel, irq_msip, irq_mtip, irq_meip;
+    logic [31:0] clint_rdata;
+    logic [63:0] mtime;
 
     logic [31:0] pc, instr, mem_addr, mem_wdata, mem_rdata;
     logic [3:0]  mem_be;
@@ -50,6 +56,9 @@ module Top #(
         end
         else if (mem_addr[31:16] == 16'h0000) begin
             mem_rdata = imem[mem_addr[15:2]];
+        end
+        else if (clint_sel) begin
+            mem_rdata = clint_rdata;
         end
         else if (mem_addr == UART_ADDR) begin
             mem_rdata = {24'b0, rx_buffer};
@@ -114,12 +123,30 @@ module Top #(
         end
     end
 
+    if (ENABLE_IRQ) begin : g_clint
+        assign clint_sel = (mem_addr[31:16] == 16'h0200);
+        clint clint_i (
+            .clk(clk), .reset(reset), .sel(clint_sel), .addr(mem_addr[15:0]),
+            .wdata(mem_wdata), .be(mem_be), .rdata(clint_rdata),
+            .msip(irq_msip), .mtip(irq_mtip), .mtime(mtime)
+        );
+        assign irq_meip = rx_ready;   // external interrupt: the UART has a byte
+    end else begin : g_no_clint
+        assign clint_sel   = 1'b0;
+        assign clint_rdata = 32'b0;
+        assign irq_msip    = 1'b0;
+        assign irq_mtip    = 1'b0;
+        assign irq_meip    = 1'b0;
+        assign mtime       = 64'b0;
+    end
+
     // Initialize the CPU
     riscv_cpu #(
         .ENABLE_M(ENABLE_M), .ENABLE_PAC(ENABLE_PAC), .ENABLE_KTRR(ENABLE_KTRR),
         .PMP_ENTRIES(PMP_ENTRIES), .ENABLE_MTE(ENABLE_MTE), .ENABLE_EMTE(ENABLE_EMTE),
         .ENABLE_APRR(ENABLE_APRR), .ENABLE_SPRR(ENABLE_SPRR), .ENABLE_GXF(ENABLE_GXF),
-        .ENABLE_ZIFENCEI(ENABLE_ZIFENCEI), .ENABLE_ZICNTR(ENABLE_ZICNTR)
+        .ENABLE_ZIFENCEI(ENABLE_ZIFENCEI), .ENABLE_ZICNTR(ENABLE_ZICNTR),
+        .ENABLE_IRQ(ENABLE_IRQ)
     ) cpu (
         .clk(clk),
         .reset(reset),
@@ -130,9 +157,9 @@ module Top #(
         .mem_rdata(mem_rdata),
         .mem_be(mem_be),
         .mem_re(mem_re),
-        .irq_msip(1'b0),
-        .irq_mtip(1'b0),
-        .irq_meip(1'b0),
-        .mtime(64'b0)
+        .irq_msip(irq_msip),
+        .irq_mtip(irq_mtip),
+        .irq_meip(irq_meip),
+        .mtime(mtime)
     );
 endmodule

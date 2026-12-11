@@ -42,6 +42,11 @@
 #ifndef CFG_ZICNTR
 #define CFG_ZICNTR 1
 #endif
+#ifndef CFG_IRQ
+#define CFG_IRQ 1
+#endif
+#define CLINT_MTIMECMP_LO (*(volatile uint32_t *)0x02004000)
+#define CLINT_MTIMECMP_HI (*(volatile uint32_t *)0x02004004)
 
 #define UART_ADDR     (*(volatile uint32_t *)0x40000000)
 #define TRAP_MCAUSE   (*(volatile uint32_t *)0x80000100)   // written by start.s's handler
@@ -120,7 +125,8 @@ int main(void) {
     print(" MTE="); print_hex(CFG_MTE); print(" EMTE="); print_hex(CFG_EMTE);
     print(" APRR="); print_hex(CFG_APRR); print(" SPRR="); print_hex(CFG_SPRR);
     print(" GXF="); print_hex(CFG_GXF); print(" ZIFENCEI="); print_hex(CFG_ZIFENCEI);
-    print(" ZICNTR="); print_hex(CFG_ZICNTR); print("\n");
+    print(" ZICNTR="); print_hex(CFG_ZICNTR);
+    print(" IRQ="); print_hex(CFG_IRQ); print("\n");
 
     // The base CSRs are always there.
     print("[base]\n");
@@ -139,8 +145,30 @@ int main(void) {
     PROBE("  csrrs mhartid, t1=0", 0, "li t1, 0\n csrrs t0, mhartid, t1");
     PROBE("  csrrc mhartid, t1=0", 0, "li t1, 0\n csrrc t0, mhartid, t1");
     // funct3 = 000 decodes exact encodings only; ecall/ebreak/mret themselves are checked
-    // by priv_test and trap_test. wfi is a no-op until interrupts exist.
-    PROBE("  wfi",                1, "wfi");
+    // by priv_test and trap_test. wfi: see [IRQ] below.
+
+    // Interrupts: mie/mip always exist (mandatory M-mode CSRs). With IRQ, mie is WARL to
+    // MSIE/MTIE/MEIE and WFI waits for a pending enabled interrupt (irq_test covers the rest);
+    // without, both read 0, ignore writes, and WFI is a no-op.
+    print("[IRQ]\n");
+    {
+        uint32_t v;
+        __asm__ volatile("csrw mie, %1\ncsrr %0, mie\ncsrw mie, zero" : "=r"(v) : "r"(0xFFFFFFFFu));
+        check("  mie WARL", v, CFG_IRQ ? 0x888u : 0u);
+        __asm__ volatile("csrw mip, %1\ncsrr %0, mip" : "=r"(v) : "r"(0xFFFFFFFFu));
+        check("  mip ignores writes (nothing pending)", v, 0);
+#if CFG_IRQ
+        // Make the timer pending (mtimecmp = 0) and enable it in mie only (mstatus.MIE = 0):
+        // WFI wakes on it and completes without taking it.
+        CLINT_MTIMECMP_HI = 0; CLINT_MTIMECMP_LO = 0;
+        __asm__ volatile("csrw mie, %0" :: "r"(0x80u));
+        PROBE("  wfi (timer pending, MIE=0)", 1, "wfi");
+        __asm__ volatile("csrw mie, zero");
+        CLINT_MTIMECMP_HI = 0xFFFFFFFFu; CLINT_MTIMECMP_LO = 0xFFFFFFFFu;
+#else
+        PROBE("  wfi (no-op)", 1, "wfi");
+#endif
+    }
     PROBE("  sret",               0, ".word 0x10200073");
     PROBE("  uret",               0, ".word 0x00200073");
     PROBE("  sfence.vma",         0, ".word 0x12000073");

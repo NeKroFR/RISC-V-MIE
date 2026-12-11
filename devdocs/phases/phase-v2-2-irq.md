@@ -8,7 +8,7 @@ and docs, and keeps `make test`, `make config-sweep` and `make test-configs` gre
 `0x320`, WARL to CY (b0) and IR (b2), reset 0, under `ENABLE_ZICNTR`. A set bit stops that
 counter's increment; a CSR write to the counter still lands. `counter_test` checks both bits.
 
-## 2.1 Machine interrupts (`ENABLE_IRQ`, default 1)
+## 2.1 Machine interrupts (`ENABLE_IRQ`, default 1): done
 
 **Split.** The core gets interrupt *pins*; the timer lives outside it, like any IP core:
 
@@ -25,9 +25,10 @@ clock; `mtimecmp` resets to all ones, so MTIP is 0 at reset. Software reaches th
 through PMP like any other MMIO. Built without IRQ, `Top` has no CLINT and ties the pins to 0.
 
 **CSRs.** `mie` (`0x304`): MSIE b3, MTIE b7, MEIE b11, WARL, reset 0. `mip` (`0x344`):
-MSIP b3, MTIP b7, MEIP b11, read-only (they follow the pins). With Zicntr, `time`/`timeh` read
-`mtime` instead of aliasing `mcycle`. Built without IRQ: both CSRs are unknown (illegal),
-`time` keeps aliasing `mcycle`.
+MSIP b3, MTIP b7, MEIP b11, read-only (they follow the pins; writes are ignored). With Zicntr,
+`time`/`timeh` read `mtime` instead of aliasing `mcycle`. Built without IRQ: both still exist
+and read 0 (they are mandatory M-mode CSRs, and that's what the core always did), `time` keeps
+aliasing `mcycle`.
 
 **Taking an interrupt.** `irq_take = |(mip & mie) & (mstatus.MIE | priv == U) & ~G_on & ~stall`.
 Priority MEI > MSI > MTI (spec order). It is the highest tier of the fault merge: the
@@ -53,7 +54,8 @@ and `G`, per spec), then retires; if the interrupt is enabled it is taken next. 
 illegal (the spec's bounded time limit, chosen as 0, since there is no `TW` to clear). Built
 without IRQ: a no-op in both modes, as today (legal: it completes at once).
 
-**Off build.** `ENABLE_IRQ = 0` must be `make equiv` EQUIVALENT to the previous commit.
+**Off build.** `ENABLE_IRQ = 0` must be `make equiv` EQUIVALENT to the previous commit. The
+pins came first in a commit of their own (unused), so both sides have the same ports.
 
 **Tests.** `irq_test` (requires `irq`): MTIP via `mtimecmp`, MSIP via the CLINT, MEIP via
 UART RX; `mip` reflects pins with `mie = 0`; nothing is taken with `MIE = 0` in M-mode but
