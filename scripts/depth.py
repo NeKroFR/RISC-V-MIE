@@ -100,6 +100,8 @@ rows = []
 for ep, bits in endpoints.items():
     if opts["grep"] and not opts["grep"].search(ep):
         continue
+    if not bits:   # every bit a constant (a port tied off in this build): no path
+        continue
     best_b = max(bits, key=d)
     rows.append((d(best_b), ep, best_b))
 rows.sort(reverse=True)
