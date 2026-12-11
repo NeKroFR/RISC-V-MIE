@@ -157,10 +157,12 @@ module csr_unit
     localparam [31:0] MTVEC_RESET = 32'h00000100;
 
     // misa (read-only; writes are ignored, which WARL allows): MXL = 1 (RV32), I and U always,
-    // M when built in, X (non-standard extensions) when any custom-opcode feature is.
+    // M when built in, X (non-standard extensions) when any MIE feature is: each adds custom
+    // opcodes or custom CSRs (KTRR, APRR, SPRR only CSRs).
     localparam logic [31:0] MISA = (32'd1 << 30) | (32'd1 << 8) | (32'd1 << 20)
                                  | (ENABLE_M ? (32'd1 << 12) : 32'd0)
-                                 | ((ENABLE_PAC || ENABLE_MTE || ENABLE_GXF) ? (32'd1 << 23) : 32'd0);
+                                 | ((ENABLE_PAC || ENABLE_KTRR || ENABLE_MTE || ENABLE_APRR
+                                     || ENABLE_SPRR || ENABLE_GXF) ? (32'd1 << 23) : 32'd0);
 
     // CSR read
     always_comb begin

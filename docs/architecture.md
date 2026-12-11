@@ -46,7 +46,7 @@ Details per feature: PMP entries past `PMP_ENTRIES` read as OFF (their `pmpcfg0`
 and ignore writes). With no entries, U-mode is unrestricted. Without EMTE, `mte_ctrl` SYNC and
 STRICT read 0 and tag 0xF is an ordinary tag. Without GXF, the IMEM seal (stores to code after
 PROTECT, cause 24) goes too, since it belongs to GXF. `misa` (read-only) shows RV32, I, U, M
-when built in, and X when PAC, MTE or GXF is. A broken combination (EMTE without MTE,
+when built in, and X when any MIE feature is (each adds custom opcodes or CSRs). A broken combination (EMTE without MTE,
 APRR/SPRR without PMP entries) stops elaboration with an error.
 
 ## Datapath
@@ -177,7 +177,7 @@ set by hardware, grey reads 0.
 | Address | Name | What |
 |---------|------|------|
 | `0x300` | mstatus | MIE, MPIE, MPP (below) |
-| `0x301` | misa | read-only: RV32, I, U, M if built in, X if PAC/MTE/GXF is |
+| `0x301` | misa | read-only: RV32, I, U, M if built in, X if any MIE feature is |
 | `0x305` | mtvec | trap vector (reset `0x100`, direct mode only) |
 | `0x340` | mscratch | scratch for trap handlers |
 | `0x341` | mepc | trapping PC |

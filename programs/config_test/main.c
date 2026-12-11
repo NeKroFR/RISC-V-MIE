@@ -121,10 +121,11 @@ int main(void) {
     CSR(0x305, 1);   // mtvec
     CSR(0x341, 1);   // mepc
 
-    // misa describes the build: MXL = 1, I, U, M if built in, X if any custom extension is.
+    // misa describes the build: MXL = 1, I, U, M if built in, X if any MIE feature is.
     {
         uint32_t want = (1u << 30) | (1u << 8) | (1u << 20) | (CFG_M ? 1u << 12 : 0)
-                      | ((CFG_PAC || CFG_MTE || CFG_GXF) ? 1u << 23 : 0);
+                      | ((CFG_PAC || CFG_KTRR || CFG_MTE || CFG_APRR || CFG_SPRR || CFG_GXF)
+                         ? 1u << 23 : 0);
         uint32_t v, v2;
         __asm__ volatile("csrr %0, misa\ncsrw misa, zero\ncsrr %1, misa"
                          : "=r"(v), "=r"(v2) :: "memory");
