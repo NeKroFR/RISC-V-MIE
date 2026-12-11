@@ -123,6 +123,14 @@ int main(void) {
     CSR(0x300, 1);   // mstatus
     CSR(0x305, 1);   // mtvec
     CSR(0x341, 1);   // mepc
+    // Read-only CSRs: reading is fine, any write is illegal (even of the same value), but a
+    // CSRRS/CSRRC with rs1 = x0 is a pure read. SYSTEM funct3 = 100 is reserved.
+    PROBE("  csrr mhartid",       1, "csrr t0, mhartid");
+    PROBE("  csrw mhartid",       0, "csrw mhartid, zero");
+    PROBE("  csrrs mhartid, x0",  1, "csrrs t0, mhartid, x0");
+    PROBE("  csrrsi mhartid, 1",  0, "csrrsi t0, mhartid, 1");
+    PROBE("  csrrci mvendorid, 0", 1, "csrrci t0, mvendorid, 0");
+    PROBE("  system f3=100",      0, ".insn i 0x73, 4, t0, x0, 0x300");
 
     // misa describes the build: MXL = 1, I, U, M if built in, X if any MIE feature is.
     {

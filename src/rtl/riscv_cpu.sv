@@ -204,8 +204,13 @@ module riscv_cpu
     // swallowed-write (audit F11) -- otherwise absent registers (misa, mie/mip, counters,
     // triggers) would masquerade as present.
     logic csr_unimpl;
-    assign csr_unimpl = is_csr & ~is_known_csr(instr[31:20], PMP_ENTRIES, ENABLE_PAC, ENABLE_KTRR,
-                                               ENABLE_MTE, ENABLE_APRR, ENABLE_SPRR, ENABLE_GXF);
+    // Read-only CSRs (address bits [11:10] = 11) can't be written: CSRRW/CSRRWI always write,
+    // CSRRS/CSRRC(I) only with a nonzero rs1 / uimm. Writing one is illegal, not ignored.
+    logic csr_ro_write;
+    assign csr_ro_write = is_csr & (instr[31:30] == 2'b11)
+                        & ((instr[13:12] == 2'b01) | (instr[19:15] != 5'b0));
+    assign csr_unimpl = csr_ro_write | (is_csr & ~is_known_csr(instr[31:20], PMP_ENTRIES, ENABLE_PAC, ENABLE_KTRR,
+                                                ENABLE_MTE, ENABLE_APRR, ENABLE_SPRR, ENABLE_GXF));
 
     assign is_load = (instr[6:0] == 7'b0000011);
 

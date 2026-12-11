@@ -141,13 +141,18 @@ module controller #(
                             if (funct7 == 7'b0000000) trap_cause = 4'd3; // ebreak
                         end
                     endcase
+                end else if (funct3 == 3'b100) begin
+                    trap_cause = 4'd2; // reserved SYSTEM encoding
                 end else begin
-                    if (priv_mode == 2'b11) begin
+                    // A CSR's lowest privilege is its address bits [9:8] (funct7[4:3]): M-mode
+                    // reaches every CSR, U-mode only the user-level ones (00). Unknown CSRs,
+                    // read-only writes and counter permission are checked in riscv_cpu.
+                    if (priv_mode == 2'b11 || funct7[4:3] == 2'b00) begin
                         reg_write = 1;
                         result_src = 4'b0101;
                         is_csr = 1;
                     end else begin
-                        trap_cause = 4'd2; // CSRs are M-mode only
+                        trap_cause = 4'd2; // CSR above the current privilege
                     end
                 end
             end
