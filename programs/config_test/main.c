@@ -135,6 +135,18 @@ int main(void) {
     PROBE("  csrrsi mhartid, 1",  0, "csrrsi t0, mhartid, 1");
     PROBE("  csrrci mvendorid, 0", 1, "csrrci t0, mvendorid, 0");
     PROBE("  system f3=100",      0, ".insn i 0x73, 4, t0, x0, 0x300");
+    // CSRRS/CSRRC with a nonzero rs1 write even when the register holds 0.
+    PROBE("  csrrs mhartid, t1=0", 0, "li t1, 0\n csrrs t0, mhartid, t1");
+    PROBE("  csrrc mhartid, t1=0", 0, "li t1, 0\n csrrc t0, mhartid, t1");
+    // funct3 = 000 decodes exact encodings only; ecall/ebreak/mret themselves are checked
+    // by priv_test and trap_test. wfi is a no-op until interrupts exist.
+    PROBE("  wfi",                1, "wfi");
+    PROBE("  sret",               0, ".word 0x10200073");
+    PROBE("  uret",               0, ".word 0x00200073");
+    PROBE("  sfence.vma",         0, ".word 0x12000073");
+    PROBE("  ecall rd=t0",        0, ".word 0x000002F3");
+    PROBE("  mret rs1=t0",        0, ".word 0x30228073");
+    PROBE("  funct12=0x7FF",      0, ".word 0x7FF00073");
 
     // misa describes the build: MXL = 1, I, U, M if built in, X if any MIE feature is.
     {

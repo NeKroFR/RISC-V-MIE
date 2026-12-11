@@ -9,7 +9,8 @@ module controller #(
     input logic [6:0] opcode,
     input logic [2:0] funct3,
     input logic [6:0] funct7,
-    input logic       funct12_0,   // instr[20]
+    input logic [11:0] funct12,    // instr[31:20]
+    input logic       rs1_rd_zero, // instr[19:15] == 0 && instr[11:7] == 0
     output logic reg_write,
     output logic [3:0] result_src,
     output logic is_store,
@@ -126,20 +127,18 @@ module controller #(
             end
             7'b1110011: begin // system (ecall, ebreak, mret, csr)
                 if (funct3 == 3'b000) begin
-                    case (funct12_0)
-                        1'b0: begin
-                            if (funct7 == 7'b0000000)
-                                trap_cause = (priv_mode == 2'b11) ? 4'd11 : 4'd8; // ecall
-                            else if (funct7 == 7'b0011000) begin
-                                if (priv_mode == 2'b11)
-                                    is_mret = 1;
-                                else
-                                    trap_cause = 4'd2; // mret illegal in U-mode
-                            end
+                    // Exact encodings only (rs1 = rd = x0): every other funct12 (sret, uret,
+                    // sfence.vma, ...) names a mode or unit this core doesn't have.
+                    if (!rs1_rd_zero) trap_cause = 4'd2;
+                    else case (funct12)
+                        12'h000: trap_cause = (priv_mode == 2'b11) ? 4'd11 : 4'd8; // ecall
+                        12'h001: trap_cause = 4'd3;                                // ebreak
+                        12'h302: begin                                             // mret
+                            if (priv_mode == 2'b11) is_mret = 1;
+                            else trap_cause = 4'd2;      // mret illegal in U-mode
                         end
-                        1'b1: begin
-                            if (funct7 == 7'b0000000) trap_cause = 4'd3; // ebreak
-                        end
+                        12'h105: ;                       // wfi: a no-op (no interrupts yet)
+                        default: trap_cause = 4'd2;
                     endcase
                 end else if (funct3 == 3'b100) begin
                     trap_cause = 4'd2; // reserved SYSTEM encoding
