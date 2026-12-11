@@ -35,6 +35,14 @@ module muldiv_unit (
     localparam int MUL_ITER  = 0;   // multiply: one tree cycle, then the result cycle
 
     // --- Operand analysis (combinational, valid on the start cycle) -------------------
+    // Operand isolation: a and b only matter on the start cycle (everything built from them is
+    // latched there), so they are gated by start. Between M-ext ops the multiply tree (~15k
+    // cells) and the divide's adders then hold still instead of switching with every register
+    // read, which would put rs1/rs2 on the power and EM trace of every instruction.
+    logic [31:0] ia, ib;
+    assign ia = a & {32{start}};
+    assign ib = b & {32{start}};
+
     logic is_div, signed_div;
     assign is_div     = op[2];              // 100..111 are the divide family
     assign signed_div = op[2] & ~op[0];     // DIV (100) / REM (110) are signed
@@ -46,23 +54,23 @@ module muldiv_unit (
     assign mul_b_signed = (op == 3'b001);                  // MULH
 
     logic a_neg_in, b_neg_in;
-    assign a_neg_in = signed_div & a[31];   // divide only: the multiply's rows are signed
-    assign b_neg_in = signed_div & b[31];
+    assign a_neg_in = signed_div & ia[31];   // divide only: the multiply's rows are signed
+    assign b_neg_in = signed_div & ib[31];
 
     logic [27:0] mag_a;                 // |a| below the top nibble (that is div_na, below)
     logic [31:0] mag_b;
-    assign mag_a = a_neg_in ? -a[27:0] : a[27:0];   // magnitude (two's complement negate)
-    assign mag_b = b_neg_in ? -b : b;
+    assign mag_a = a_neg_in ? -ia[27:0] : ia[27:0];   // magnitude (two's complement negate)
+    assign mag_b = b_neg_in ? -ib : ib;
 
     // Divide special cases (RISC-V spec): iterating with a zero divisor is meaningless, so
     // resolve them at latch time and bypass the loop's result.
     logic div_by_zero, div_overflow, special;
     logic [31:0] special_val;
-    assign div_by_zero  = is_div & (b == 32'b0);
-    assign div_overflow = signed_div & (a == 32'h8000_0000) & (b == 32'hFFFF_FFFF);
+    assign div_by_zero  = is_div & (ib == 32'b0);
+    assign div_overflow = signed_div & (ia == 32'h8000_0000) & (ib == 32'hFFFF_FFFF);
     assign special      = div_by_zero | div_overflow;
     always_comb begin
-        if (div_by_zero)       special_val = op[1] ? a : 32'hFFFF_FFFF; // REM/REMU->a, DIV/DIVU->-1
+        if (div_by_zero)       special_val = op[1] ? ia : 32'hFFFF_FFFF; // REM/REMU->a, DIV/DIVU->-1
         else /* div_overflow */special_val = op[1] ? 32'b0 : 32'h8000_0000; // REM->0, DIV->INT_MIN
     end
 
@@ -141,9 +149,9 @@ module muldiv_unit (
     // through the 32-bit negates (-x = ~x + 1: the carry reaches bit 28 only if x[27:0] == 0).
     logic [3:0] div_na, div_nb, div_d0, div_r0;
     logic       div_bsmall;
-    assign div_na     = a_neg_in ? (~a[31:28] + {3'b0, a[27:0] == 28'b0}) : a[31:28];
-    assign div_nb     = b_neg_in ? -b[3:0] : b[3:0];
-    assign div_bsmall = b_neg_in ? (&b[31:4] & |b[3:0]) : (b[31:4] == 28'b0);
+    assign div_na     = a_neg_in ? (~ia[31:28] + {3'b0, ia[27:0] == 28'b0}) : ia[31:28];
+    assign div_nb     = b_neg_in ? -ib[3:0] : ib[3:0];
+    assign div_bsmall = b_neg_in ? (&ib[31:4] & |ib[3:0]) : (ib[31:4] == 28'b0);
     // {digit, remainder} of n / d for 4-bit n and d, as a 256-entry table indexed {n, d}: an
     // 8-input lookup is a shallow mux tree. (d = 0 is a divide by zero, whose result is the
     // special value anyway; its entry is {0, n}.)
@@ -201,13 +209,13 @@ module muldiv_unit (
     // leaves sum to 2^33 + 2^65 = 2^33 mod 2^64 (a free bit of row 0). The sign x sign term
     // lands at 2^64 and drops out.
     logic mul_as, mul_bs;
-    assign mul_as = mul_a_signed & a[31];
-    assign mul_bs = mul_b_signed & b[31];
-    assign tv[64*32 +: 64] = {~(a & {32{mul_bs}}), 32'b0};
+    assign mul_as = mul_a_signed & ia[31];
+    assign mul_bs = mul_b_signed & ib[31];
+    assign tv[64*32 +: 64] = {~(ia & {32{mul_bs}}), 32'b0};
 
     generate
         for (genvar k = 0; k < 32; k++) begin : g_pp
-            assign tv[64*k +: 64] = {30'b0, k == 0, ~(mul_as & b[k]), a & {32{b[k]}}} << k;
+            assign tv[64*k +: 64] = {30'b0, k == 0, ~(mul_as & ib[k]), ia & {32{ib[k]}}} << k;
         end
         for (genvar l = 0; l < NLVL; l++) begin : g_lvl
             localparam int N = tree_n(l), O = tree_off(l), O2 = tree_off(l + 1);
