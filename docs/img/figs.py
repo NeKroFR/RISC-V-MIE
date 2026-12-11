@@ -127,7 +127,8 @@ def bitfield(name, regs, unit=22, res_cap=110):
 def all_bitfields():
     bitfield("bits-mstatus.svg", [
         ("mstatus", [
-            (31, 14, "0", "res"), (13, 13, "0", "res", "MPG\nretired"),
+            (31, 18, "0", "res"), (17, 17, "MPRV", "rw", "M loads/\nstores as MPP"),
+            (16, 14, "0", "res"), (13, 13, "0", "res", "MPG\nretired"),
             (12, 11, "MPP", "rw", "U=00\nM=11"), (10, 8, "0", "res"),
             (7, 7, "MPIE", "rw"), (6, 4, "0", "res"), (3, 3, "MIE", "rw"), (2, 0, "0", "res")]),
     ])

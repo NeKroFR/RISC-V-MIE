@@ -43,6 +43,7 @@ module csr_unit
     output logic [31:0] csr_rdata,
 
     output logic [1:0]  priv_mode,  // 11=M, 00=U
+    output logic [1:0]  data_priv,  // privilege for load/store checks (mstatus.MPRV)
     output logic [2:0]  mcounteren_out, // Zicntr: U-mode may read cycle (b0), time (b1), instret (b2)
 
     // Machine interrupts (ENABLE_IRQ): the pins, the platform timer, and the decision.
@@ -379,16 +380,19 @@ module csr_unit
     assign nx_aprr = aprr[31] ? (32'h8000_0000 | {20'b0, aprr[11:0] & csr_new_val[11:0]}) : csr_new_val;
 
     // mstatus is WARL to the fields this core defines: MIE[3], MPIE[7], MPP[12:11] (legal
-    // U=00/M=11, else keep old: F11). All other bits read 0, including b13 (ex-MPG, retired by
-    // the Phase 6 guarded-exception model). Trap entry: MPP = priv, MPIE = MIE, MIE = 0.
-    // MRET: MIE = MPIE, MPIE = 1, MPP = U.
+    // U=00/M=11, else keep old: F11), MPRV[17]. All other bits read 0, including b13 (ex-MPG,
+    // retired by the Phase 6 guarded-exception model). Trap entry: MPP = priv, MPIE = MIE,
+    // MIE = 0. MRET: MIE = MPIE, MPIE = 1, MPP = U, and MPRV = 0 unless it returns to M.
+    // MPRV: M-mode loads and stores are checked as MPP (fetches never are). Ignored while
+    // G = 1, so the kernel can't change what memory guarded code may touch.
+    assign data_priv = (mstatus[17] & (priv_mode == 2'b11) & ~G_on) ? mstatus[12:11] : priv_mode;
     logic        en_mstatus;
     logic [31:0] nx_mstatus, trap_mstatus, mret_mstatus, sw_mstatus;
     assign trap_mstatus = {mstatus[31:13], priv_mode, mstatus[10:8], mstatus[3],
                            mstatus[6:4], 1'b0, mstatus[2:0]};
-    assign mret_mstatus = {mstatus[31:13], 2'b00, mstatus[10:8], 1'b1,
-                           mstatus[6:4], mstatus[7], mstatus[2:0]};
-    assign sw_mstatus   = {19'b0,
+    assign mret_mstatus = {mstatus[31:18], mstatus[17] & (mstatus[12:11] == 2'b11), mstatus[16:13],
+                           2'b00, mstatus[10:8], 1'b1, mstatus[6:4], mstatus[7], mstatus[2:0]};
+    assign sw_mstatus   = {14'b0, csr_new_val[17], 4'b0,
                            (csr_new_val[12:11] == 2'b00 || csr_new_val[12:11] == 2'b11)
                                ? csr_new_val[12:11] : mstatus[12:11],
                            3'b0, csr_new_val[7], 3'b0, csr_new_val[3], 3'b0};

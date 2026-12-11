@@ -30,7 +30,7 @@ MUTANTS=(
   "bb-qarma: one PAC bit not compared|riscv_cpu|(qarma_result[31:0] != rd3)|(qarma_result[31:1] != rd3[31:1])"
   "bb-muldiv: M-ext result bit 0 lost|riscv_cpu|4'b1001: result = muldiv_result;|4'b1001: result = {muldiv_result[31:1], 1'b0};"
   "priority: PMP store vs MTE swapped|riscv_cpu|(f_pstore ? pstore_cause : (f_mte ? CAUSE_MTE : 5'd0))|(f_mte ? CAUSE_MTE : (f_pstore ? pstore_cause : 5'd0))"
-  "pmp: U-mode no-match allowed|pmp_unit|assign u_nomatch = (priv_mode == 2'b00) & any_active;|assign u_nomatch = 1'b0;"
+  "pmp: U-mode no-match allowed|pmp_unit|assign u_nomatch_d = (data_priv == 2'b00) & any_active;|assign u_nomatch_d = 1'b0;"
   "lock: SPRR writable when locked|csr_unit|& ~sprr[30]) & ~exc_valid|) & ~exc_valid"
   "lock: APRR can widen when locked|csr_unit|aprr[11:0] & csr_new_val[11:0]|csr_new_val[11:0]"
   "lock: PMP TOR base writable|csr_unit|(pmpcfg0[15] & (pmpcfg0[12:11] == 2'b01))|1'b0"

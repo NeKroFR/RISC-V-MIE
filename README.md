@@ -60,8 +60,8 @@ gates and flops, the MTE tag RAM counted as flops; relative numbers, not a real 
 
 | Profile | Contents | Cells | Logic levels |
 | ------- | -------- | ----: | -----------: |
-| `full` | everything | 105,671 | 40 |
-| `mcu` | RV32IM + Zifencei + Zicntr + interrupts, 4 PMP entries, KTRR | 42,756 | 39 |
+| `full` | everything | 105,695 | 40 |
+| `mcu` | RV32IM + Zifencei + Zicntr + interrupts, 4 PMP entries, KTRR | 42,778 | 39 |
 | `rv32im` | RV32IM | 36,973 | 37 |
 | `minimal` | RV32I + Zicsr, M/U modes | 15,804 | 36 |
 

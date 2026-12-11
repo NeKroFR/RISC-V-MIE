@@ -72,11 +72,14 @@ to `BASE + 4 * code`, exceptions always to `BASE`. Guarded traps (`gxf_tvec`) ar
 vectored BASE is 64-byte aligned (WARL), so the vector is `{BASE[31:6], code, 00}` with no
 adder; MODE is a separate register bit so the build without IRQ is the old logic exactly.
 
-## 2.3 `mstatus.MPRV`
+## 2.3 `mstatus.MPRV`: done
 
-To be specified after auditing every privilege input (PMP L-bit bypass, SPRR/APRR views,
-MTE, KTRR): with MPRV = 1 in M-mode, loads and stores use `MPP` for those checks; fetches
-don't. Open question: MPRV while `G = 1`.
+Audit of the privilege inputs: only `pmp_unit` uses the mode for access checks (SPRR and APRR
+are applied inside it; MTE and KTRR don't depend on the mode). So `pmp_unit` gets a separate
+`data_priv = (MPRV & priv == M & ~G) ? MPP : priv` for loads and stores; fetch keeps `priv`.
+MRET clears MPRV unless it returns to M. While `G = 1` MPRV is ignored (decided: the kernel
+owns `mstatus`, and must not change guarded code's memory view). Mandatory once U-mode exists,
+so there's no parameter: every build has it.
 
 ## 2.4 PMP to 16 entries
 

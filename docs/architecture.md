@@ -147,9 +147,14 @@ MRET does:
 
 ```
 priv <- MPP,  G <- 0
-mstatus: MIE <- MPIE, MPIE <- 1, MPP <- U
+mstatus: MIE <- MPIE, MPIE <- 1, MPP <- U, MPRV <- 0 unless it returns to M
 PC   <- mepc
 ```
+
+**MPRV** (`mstatus` bit 17). With MPRV = 1, M-mode loads and stores are checked by PMP (and
+SPRR/APRR, which work inside it) as if at the privilege in MPP; instruction fetches always use
+the current mode. Ignored while `G` = 1: the kernel sets `mstatus`, and it must not be able to
+change what memory guarded code may touch. `mprv_test` checks all of this.
 
 **Interrupts** (`ENABLE_IRQ`). The software (MSI, code 3), timer (MTI, 7) and external (MEI,
 11) interrupts come in on pins, show in `mip` and are enabled per source in `mie`. One is taken
@@ -210,7 +215,7 @@ set by hardware, grey reads 0.
 
 | Address | Name | What |
 |---------|------|------|
-| `0x300` | mstatus | MIE, MPIE, MPP (below) |
+| `0x300` | mstatus | MIE, MPIE, MPP, MPRV (below) |
 | `0x301` | misa | read-only: RV32, I, U, M if built in, X if any MIE feature is |
 | `0x305` | mtvec | trap vector (reset `0x100`); MODE `01` (vectored) with `ENABLE_IRQ`, else direct only |
 | `0x304` | mie | interrupt enables MSIE (b3), MTIE (b7), MEIE (b11); reset 0; reads 0 without `ENABLE_IRQ` |

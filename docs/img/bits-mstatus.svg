@@ -1,33 +1,41 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="615" height="120" viewBox="0 0 615 120">
+<svg xmlns="http://www.w3.org/2000/svg" width="776" height="120" viewBox="0 0 776 120">
 <defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0D32B2"/></marker></defs>
 <rect width="100%" height="100%" fill="#ffffff"/>
 <text x="16.0" y="56.0" font-family="'Source Code Pro', Menlo, Consolas, monospace" font-size="15" font-weight="700" fill="#0f172a" text-anchor="start">mstatus</text>
 <rect x="94.8" y="36.0" width="110.0" height="32.0" rx="2" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.5"/>
 <text x="149.8" y="57.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" fill="#475569" text-anchor="middle">0</text>
-<text x="149.8" y="30.0" font-family="'Source Code Pro', Menlo, Consolas, monospace" font-size="11" fill="#475569" text-anchor="middle">31:14</text>
-<rect x="204.8" y="36.0" width="57.1" height="32.0" rx="2" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.5"/>
-<text x="233.3" y="57.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" fill="#475569" text-anchor="middle">0</text>
-<text x="233.3" y="30.0" font-family="'Source Code Pro', Menlo, Consolas, monospace" font-size="11" fill="#475569" text-anchor="middle">13</text>
-<text x="233.3" y="84.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" fill="#475569" text-anchor="middle">MPG</text>
-<text x="233.3" y="98.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" fill="#475569" text-anchor="middle">retired</text>
-<rect x="261.9" y="36.0" width="44.0" height="32.0" rx="2" fill="#dbeafe" stroke="#1e3a8a" stroke-width="1.5"/>
-<text x="283.9" y="57.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#0f172a" text-anchor="middle">MPP</text>
-<text x="283.9" y="30.0" font-family="'Source Code Pro', Menlo, Consolas, monospace" font-size="11" fill="#475569" text-anchor="middle">12:11</text>
-<text x="283.9" y="84.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" fill="#475569" text-anchor="middle">U=00</text>
-<text x="283.9" y="98.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" fill="#475569" text-anchor="middle">M=11</text>
-<rect x="305.9" y="36.0" width="66.0" height="32.0" rx="2" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.5"/>
-<text x="338.9" y="57.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" fill="#475569" text-anchor="middle">0</text>
-<text x="338.9" y="30.0" font-family="'Source Code Pro', Menlo, Consolas, monospace" font-size="11" fill="#475569" text-anchor="middle">10:8</text>
-<rect x="371.9" y="36.0" width="51.8" height="32.0" rx="2" fill="#dbeafe" stroke="#1e3a8a" stroke-width="1.5"/>
-<text x="397.8" y="57.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#0f172a" text-anchor="middle">MPIE</text>
-<text x="397.8" y="30.0" font-family="'Source Code Pro', Menlo, Consolas, monospace" font-size="11" fill="#475569" text-anchor="middle">7</text>
-<rect x="423.7" y="36.0" width="66.0" height="32.0" rx="2" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.5"/>
-<text x="456.7" y="57.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" fill="#475569" text-anchor="middle">0</text>
-<text x="456.7" y="30.0" font-family="'Source Code Pro', Menlo, Consolas, monospace" font-size="11" fill="#475569" text-anchor="middle">6:4</text>
-<rect x="489.7" y="36.0" width="42.9" height="32.0" rx="2" fill="#dbeafe" stroke="#1e3a8a" stroke-width="1.5"/>
-<text x="511.2" y="57.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#0f172a" text-anchor="middle">MIE</text>
-<text x="511.2" y="30.0" font-family="'Source Code Pro', Menlo, Consolas, monospace" font-size="11" fill="#475569" text-anchor="middle">3</text>
-<rect x="532.6" y="36.0" width="66.0" height="32.0" rx="2" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.5"/>
-<text x="565.6" y="57.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" fill="#475569" text-anchor="middle">0</text>
-<text x="565.6" y="30.0" font-family="'Source Code Pro', Menlo, Consolas, monospace" font-size="11" fill="#475569" text-anchor="middle">2:0</text>
+<text x="149.8" y="30.0" font-family="'Source Code Pro', Menlo, Consolas, monospace" font-size="11" fill="#475569" text-anchor="middle">31:18</text>
+<rect x="204.8" y="36.0" width="95.7" height="32.0" rx="2" fill="#dbeafe" stroke="#1e3a8a" stroke-width="1.5"/>
+<text x="252.7" y="57.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#0f172a" text-anchor="middle">MPRV</text>
+<text x="252.7" y="30.0" font-family="'Source Code Pro', Menlo, Consolas, monospace" font-size="11" fill="#475569" text-anchor="middle">17</text>
+<text x="252.7" y="84.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" fill="#475569" text-anchor="middle">M loads/</text>
+<text x="252.7" y="98.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" fill="#475569" text-anchor="middle">stores as MPP</text>
+<rect x="300.5" y="36.0" width="66.0" height="32.0" rx="2" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="333.5" y="57.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" fill="#475569" text-anchor="middle">0</text>
+<text x="333.5" y="30.0" font-family="'Source Code Pro', Menlo, Consolas, monospace" font-size="11" fill="#475569" text-anchor="middle">16:14</text>
+<rect x="366.5" y="36.0" width="57.1" height="32.0" rx="2" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="395.1" y="57.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" fill="#475569" text-anchor="middle">0</text>
+<text x="395.1" y="30.0" font-family="'Source Code Pro', Menlo, Consolas, monospace" font-size="11" fill="#475569" text-anchor="middle">13</text>
+<text x="395.1" y="84.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" fill="#475569" text-anchor="middle">MPG</text>
+<text x="395.1" y="98.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" fill="#475569" text-anchor="middle">retired</text>
+<rect x="423.6" y="36.0" width="44.0" height="32.0" rx="2" fill="#dbeafe" stroke="#1e3a8a" stroke-width="1.5"/>
+<text x="445.6" y="57.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#0f172a" text-anchor="middle">MPP</text>
+<text x="445.6" y="30.0" font-family="'Source Code Pro', Menlo, Consolas, monospace" font-size="11" fill="#475569" text-anchor="middle">12:11</text>
+<text x="445.6" y="84.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" fill="#475569" text-anchor="middle">U=00</text>
+<text x="445.6" y="98.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" fill="#475569" text-anchor="middle">M=11</text>
+<rect x="467.6" y="36.0" width="66.0" height="32.0" rx="2" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="500.6" y="57.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" fill="#475569" text-anchor="middle">0</text>
+<text x="500.6" y="30.0" font-family="'Source Code Pro', Menlo, Consolas, monospace" font-size="11" fill="#475569" text-anchor="middle">10:8</text>
+<rect x="533.6" y="36.0" width="51.8" height="32.0" rx="2" fill="#dbeafe" stroke="#1e3a8a" stroke-width="1.5"/>
+<text x="559.5" y="57.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#0f172a" text-anchor="middle">MPIE</text>
+<text x="559.5" y="30.0" font-family="'Source Code Pro', Menlo, Consolas, monospace" font-size="11" fill="#475569" text-anchor="middle">7</text>
+<rect x="585.4" y="36.0" width="66.0" height="32.0" rx="2" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="618.4" y="57.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" fill="#475569" text-anchor="middle">0</text>
+<text x="618.4" y="30.0" font-family="'Source Code Pro', Menlo, Consolas, monospace" font-size="11" fill="#475569" text-anchor="middle">6:4</text>
+<rect x="651.4" y="36.0" width="42.9" height="32.0" rx="2" fill="#dbeafe" stroke="#1e3a8a" stroke-width="1.5"/>
+<text x="672.9" y="57.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#0f172a" text-anchor="middle">MIE</text>
+<text x="672.9" y="30.0" font-family="'Source Code Pro', Menlo, Consolas, monospace" font-size="11" fill="#475569" text-anchor="middle">3</text>
+<rect x="694.3" y="36.0" width="66.0" height="32.0" rx="2" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="727.3" y="57.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" fill="#475569" text-anchor="middle">0</text>
+<text x="727.3" y="30.0" font-family="'Source Code Pro', Menlo, Consolas, monospace" font-size="11" fill="#475569" text-anchor="middle">2:0</text>
 </svg>

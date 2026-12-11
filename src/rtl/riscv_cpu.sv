@@ -70,7 +70,7 @@ module riscv_cpu
     logic        ret_taken;
     logic [31:0] csr_rdata;
     logic [31:0] csr_wdata;
-    logic [1:0] priv_mode;
+    logic [1:0] priv_mode, data_priv;
 
     // PMP
     logic [31:0] pmpcfg0;
@@ -305,6 +305,7 @@ module riscv_cpu
         .pmpcfg0(pmpcfg0),
         .pmpaddr(pmpaddr),
         .priv_mode(priv_mode),
+        .data_priv(data_priv),
         .pc(pc),
         .data_addr(data_addr_eff),
         .data_read(is_load),
@@ -495,6 +496,7 @@ module riscv_cpu
         .csr_op(instr[14:12]),
         .csr_rdata(csr_rdata),
         .priv_mode(priv_mode),
+        .data_priv(data_priv),
         .mcounteren_out(mcounteren),
         .irq_msip(irq_msip), .irq_mtip(irq_mtip), .irq_meip(irq_meip), .mtime(mtime),
         .is_wfi(is_wfi), .irq_take(irq_take), .irq_cause(irq_cause), .wfi_wake(wfi_wake),

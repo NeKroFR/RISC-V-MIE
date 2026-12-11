@@ -2,7 +2,8 @@ module pmp_unit (
     input  logic [31:0] pmpcfg0,
     input  logic [31:0] pmpaddr [4],
 
-    input  logic [1:0]  priv_mode,  // 2'b11 = M, 2'b00 = U
+    input  logic [1:0]  priv_mode,  // 2'b11 = M, 2'b00 = U: instruction fetch
+    input  logic [1:0]  data_priv,  // loads and stores (priv_mode, or MPP under mstatus.MPRV)
 
     // Instruction fetch check
     input  logic [31:0] pc,
@@ -177,21 +178,23 @@ module pmp_unit (
     // match -> first-match mux tree (perf C11), instead of match -> priority select ->
     // SPRR LUT -> APRR mask -> compare in series. Same function as the selected-entry form
     // (kept below as ref_* and asserted equal; `make equiv` proves it against the original).
-    // M-mode is bound only by locked entries; U-mode by every matched entry.
-    logic       m_mode;
+    // M-mode is bound only by locked entries; U-mode by every matched entry. Fetch checks use
+    // the current mode, loads and stores data_priv (they differ only under mstatus.MPRV).
+    logic       m_mode, m_mode_d;
     logic [2:0] ent_code   [4];
     logic [2:0] ent_remap  [4];
     logic       ld_fault_ent [4], st_fault_ent [4], ld_raw_ent [4], st_raw_ent [4];
     logic       x_fault_ent  [4];
-    assign m_mode = (priv_mode == 2'b11);
+    assign m_mode   = (priv_mode == 2'b11);
+    assign m_mode_d = (data_priv == 2'b11);
     generate
         for (i = 0; i < 4; i++) begin : pmp_data_perm
             assign ent_code[i]     = {X[i], W[i], R[i]};
             assign ent_remap[i]    = sprr_en ? (sprr_lut[ent_code[i]*3 +: 3] & ent_code[i]) : ent_code[i];
-            assign ld_raw_ent[i]   = (L[i] | ~m_mode) & ~R[i];
-            assign st_raw_ent[i]   = (L[i] | ~m_mode) & ~W[i];
-            assign ld_fault_ent[i] = (L[i] | ~m_mode) & ~(ent_remap[i][0] & aprr_mask[i*3]);
-            assign st_fault_ent[i] = (L[i] | ~m_mode) & ~(ent_remap[i][1] & aprr_mask[i*3 + 1]);
+            assign ld_raw_ent[i]   = (L[i] | ~m_mode_d) & ~R[i];
+            assign st_raw_ent[i]   = (L[i] | ~m_mode_d) & ~W[i];
+            assign ld_fault_ent[i] = (L[i] | ~m_mode_d) & ~(ent_remap[i][0] & aprr_mask[i*3]);
+            assign st_fault_ent[i] = (L[i] | ~m_mode_d) & ~(ent_remap[i][1] & aprr_mask[i*3 + 1]);
             assign x_fault_ent[i]  = (L[i] | ~m_mode) & ~(ent_remap[i][2] & aprr_mask[i*3 + 2]);
         end
     endgenerate
@@ -204,8 +207,9 @@ module pmp_unit (
                                     input logic vn);
         first4 = (m0 | m1) ? (m0 ? v0 : v1) : ((m2 | m3) ? (m2 ? v2 : v3) : vn);
     endfunction
-    logic u_nomatch;
-    assign u_nomatch = (priv_mode == 2'b00) & any_active;
+    logic u_nomatch, u_nomatch_d;
+    assign u_nomatch   = (priv_mode == 2'b00) & any_active;
+    assign u_nomatch_d = (data_priv == 2'b00) & any_active;
 
     // Fetch (perf C12): per-entry X denial from CSR state, first-match mux tree on the pc.
     assign pmp_instr_fault = first4(instr_match[0], instr_match[1], instr_match[2], instr_match[3],
@@ -216,17 +220,17 @@ module pmp_unit (
     assign pmp_load_fault  = first4(data_match[0], data_match[1], data_match[2], data_match[3],
                                     data_read & ld_fault_ent[0], data_read & ld_fault_ent[1],
                                     data_read & ld_fault_ent[2], data_read & ld_fault_ent[3],
-                                    data_read & u_nomatch);
+                                    data_read & u_nomatch_d);
     assign pmp_store_fault = first4(data_match[0], data_match[1], data_match[2], data_match[3],
                                     data_write & st_fault_ent[0], data_write & st_fault_ent[1],
                                     data_write & st_fault_ent[2], data_write & st_fault_ent[3],
-                                    data_write & u_nomatch);
+                                    data_write & u_nomatch_d);
     assign pmp_data_fault  = first4(data_match[0], data_match[1], data_match[2], data_match[3],
                                     (data_read & ld_fault_ent[0]) | (data_write & st_fault_ent[0]),
                                     (data_read & ld_fault_ent[1]) | (data_write & st_fault_ent[1]),
                                     (data_read & ld_fault_ent[2]) | (data_write & st_fault_ent[2]),
                                     (data_read & ld_fault_ent[3]) | (data_write & st_fault_ent[3]),
-                                    (data_read | data_write) & u_nomatch);
+                                    (data_read | data_write) & u_nomatch_d);
     // Overlay-caused denials (cause 26 rather than 5/7), per entry from CSR state, through the
     // same first-match tree (perf C13). A no-match denial is always raw PMP.
     assign load_overlay    = first4(data_match[0], data_match[1], data_match[2], data_match[3],
@@ -242,11 +246,11 @@ module pmp_unit (
     assign raw_load_fault  = first4(data_match[0], data_match[1], data_match[2], data_match[3],
                                     data_read & ld_raw_ent[0], data_read & ld_raw_ent[1],
                                     data_read & ld_raw_ent[2], data_read & ld_raw_ent[3],
-                                    data_read & u_nomatch);
+                                    data_read & u_nomatch_d);
     assign raw_store_fault = first4(data_match[0], data_match[1], data_match[2], data_match[3],
                                     data_write & st_raw_ent[0], data_write & st_raw_ent[1],
                                     data_write & st_raw_ent[2], data_write & st_raw_ent[3],
-                                    data_write & u_nomatch);
+                                    data_write & u_nomatch_d);
 
     // Reference: the original selected-entry formulation (match -> priority select -> SPRR ->
     // APRR -> compare), the readable spec of the data check. Feeds only the asserts below, so
@@ -254,7 +258,7 @@ module pmp_unit (
     logic ref_load_fault, ref_store_fault, ref_raw_load_fault, ref_raw_store_fault;
     always_comb begin
         if (data_found) begin
-            if (priv_mode == 2'b11) begin
+            if (data_priv == 2'b11) begin
                 ref_raw_load_fault  = data_read  & data_l & ~data_r;
                 ref_load_fault      = data_read  & data_l & ~data_r_eff;
                 ref_raw_store_fault = data_write & data_l & ~data_w;
@@ -266,9 +270,9 @@ module pmp_unit (
                 ref_store_fault     = data_write & ~data_w_eff;
             end
         end else begin
-            ref_raw_load_fault  = data_read  & (priv_mode == 2'b00) & any_active;
+            ref_raw_load_fault  = data_read  & (data_priv == 2'b00) & any_active;
             ref_load_fault      = ref_raw_load_fault;
-            ref_raw_store_fault = data_write & (priv_mode == 2'b00) & any_active;
+            ref_raw_store_fault = data_write & (data_priv == 2'b00) & any_active;
             ref_store_fault     = ref_raw_store_fault;
         end
     end
