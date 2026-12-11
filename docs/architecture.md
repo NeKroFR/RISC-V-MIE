@@ -23,6 +23,7 @@ nothing commits and the core traps.
 | RV32I | ADD, SUB, AND, OR, XOR, SLL, SRL, SRA, SLT, SLTU + immediate forms, LB/H/W/BU/HU, SB/H/W, BEQ/NE/LT/GE/LTU/GEU, JAL, JALR, LUI, AUIPC, ECALL, EBREAK, FENCE (no-op), MRET |
 | RV32M | MUL, MULH, MULHSU, MULHU (2 cycles), DIV, DIVU, REM, REMU (9 cycles) |
 | RV32A | LR.W, SC.W, AMOSWAP/ADD/XOR/AND/OR/MIN/MAX/MINU/MAXU.W (one cycle; see [Atomics](#atomics)) |
+| Zca (C) | every RV32 Zca form, expanded to its 32-bit twin in front of decode (see [Compressed instructions](#compressed-instructions)) |
 | Zba | SH1ADD, SH2ADD, SH3ADD |
 | Zbb | ANDN, ORN, XNOR, CLZ, CTZ, CPOP, MIN, MAX, MINU, MAXU, SEXT.B, SEXT.H, ZEXT.H, ROL, ROR, RORI, ORC.B, REV8 |
 | Zbs | BSET, BCLR, BINV, BEXT and the immediate forms BSETI, BCLRI, BINVI, BEXTI |
@@ -39,7 +40,7 @@ nothing commits and the core traps.
 The optional features are parameters on `Top` (passed to `riscv_cpu`): `ENABLE_M`,
 `ENABLE_PAC`, `ENABLE_KTRR`, `PMP_ENTRIES` (0 to 16, default 4), `ENABLE_MTE`, `ENABLE_EMTE`,
 `ENABLE_APRR`, `ENABLE_SPRR`, `ENABLE_GXF`, `ENABLE_ZIFENCEI`, `ENABLE_ZICNTR`,
-`ENABLE_IRQ`, `ENABLE_A`, `ENABLE_ZBA`, `ENABLE_ZBB`, `ENABLE_ZBS`. All default to on. Profiles are in `configs/`.
+`ENABLE_IRQ`, `ENABLE_A`, `ENABLE_ZBA`, `ENABLE_ZBB`, `ENABLE_ZBS`, `ENABLE_C`. All default to on. Profiles are in `configs/`.
 
 ![Configuration](./img/config.svg)
 
@@ -54,8 +55,8 @@ Details per feature: PMP entries past `PMP_ENTRIES` read as OFF (their `pmpcfg` 
 and ignore writes); a `pmpcfgN`, `pmpaddrN` or `aprrN` CSR with no entry behind it traps as
 unknown. With no entries, U-mode is unrestricted. Without EMTE, `mte_ctrl` SYNC and
 STRICT read 0 and tag 0xF is an ordinary tag. Without GXF, the IMEM seal (stores to code after
-PROTECT, cause 24) goes too, since it belongs to GXF. `misa` (read-only) shows RV32, I, U, M
-and A when built in, and X when any MIE feature is (each adds custom opcodes or CSRs). A broken combination (EMTE without MTE,
+PROTECT, cause 24) goes too, since it belongs to GXF. `misa` (read-only) shows RV32, I, U, M,
+A and C when built in, and X when any MIE feature is (each adds custom opcodes or CSRs). A broken combination (EMTE without MTE,
 APRR/SPRR without PMP entries) stops elaboration with an error.
 
 ## Datapath
@@ -70,7 +71,7 @@ The next PC is picked in this order:
 if   fault (exc_valid)   -> mtvec, or gxf_tvec for a guarded exception
 elif mret/genter/gexit/gret -> mepc / gxf_vec / gxf_ret / gxf_epc
 elif branch or jump      -> pc + imm  (rs1 + imm for jalr)
-else                     -> pc + 4
+else                     -> pc + 4  (pc + 2 after a 16-bit instruction)
 ```
 
 The fault signal is the last select because it is the last thing to settle in the cycle.
@@ -84,7 +85,7 @@ compare on their own comparator. Both exist only to shorten the critical path.
 |---|---|---|---|
 | 0000 | ALU | 0101 | CSR read |
 | 0001 | load | 0110 | PAC result |
-| 0010 | PC + 4 (JAL/JALR link) | 0111 | IRG |
+| 0010 | PC + 4 (JAL/JALR link; PC + 2 for c.jal/c.jalr) | 0111 | IRG |
 | 0011 | PC + imm (AUIPC) | 1000 | LDG |
 | 0100 | immediate (LUI) | 1001 | RV32M |
 
@@ -188,7 +189,7 @@ the core, the trap waits for the stall to end, so the stalled instruction's stat
 
 | Code | Cause |
 |------|-------|
-| 0 | instruction address misaligned (jump or branch to a non-4-byte target) |
+| 0 | instruction address misaligned (jump or branch to a non-4-byte target; never with C) |
 | 1 | instruction access fault (PMP, or fetch outside IMEM) |
 | 2 | illegal instruction (also GXF misuse) |
 | 3 | breakpoint (EBREAK) |
@@ -211,6 +212,7 @@ One instruction can hit several faults at once. The highest one is reported:
 ![Fault priority](./img/fault-priority.svg)
 
 Cause 0 is a real cause, so "trap or not" is a separate bit (`exc_valid`), not "cause != 0".
+With C it can't happen: every jump target is 2-byte aligned.
 An assertion in `riscv_cpu.sv` checks this whole order for every combination of faults.
 
 ## CSRs
@@ -221,7 +223,7 @@ set by hardware, grey reads 0.
 | Address | Name | What |
 |---------|------|------|
 | `0x300` | mstatus | MIE, MPIE, MPP, MPRV (below) |
-| `0x301` | misa | read-only: RV32, I, U, M if built in, X if any MIE feature is |
+| `0x301` | misa | read-only: RV32, I, U, and M, A, C if built in, X if any MIE feature is |
 | `0x305` | mtvec | trap vector (reset `0x100`); MODE `01` (vectored) with `ENABLE_IRQ`, else direct only |
 | `0x304` | mie | interrupt enables MSIE (b3), MTIE (b7), MEIE (b11); reset 0; reads 0 without `ENABLE_IRQ` |
 | `0x306` | mcounteren | which counters U-mode may read: CY, TM, IR (reset 0: none) |
@@ -247,8 +249,8 @@ set by hardware, grey reads 0.
 | `0x7CE` | mte_fault_addr | first async fault address since the last clear |
 | `0x7CF` | aprr | APRR masks + lock ([APRR](#sprr-and-aprr)) |
 | `0x7D0` | sprr | SPRR table + lock + enable |
-| `0x7D1` | gxf_vec | guarded entry point ([GXF](#gxf)). Frozen by PROTECT |
-| `0x7D2` | gxf_ret | return point saved by genter. Hardware only |
+| `0x7D1` | gxf_vec | guarded entry point ([GXF](#gxf)). Frozen by PROTECT. Bit 0 reads 0 with C |
+| `0x7D2` | gxf_ret | return point saved by genter: `{PC[31:2], priv}`, `{PC[31:1], priv[0]}` with C. Hardware only |
 | `0x7D3` | gxf_ctrl | G, PROTECT, trap-in-guard, GT |
 | `0x7D4` | gxf_tvec | guarded trap vector. Frozen by PROTECT |
 | `0x7D5` | gxf_epc | guarded trap PC (guarded code may change it) |
@@ -534,6 +536,29 @@ edge, so an AMO takes one cycle like any other instruction: `rd` gets the old wo
   never pairs with an SC in another. An SC is checked as a store whether or not it would
   succeed: its faults never depend on the reservation. `rd` = 0 if it stored, 1 if not.
 
+### Compressed instructions
+
+`ENABLE_C`: Zca, so IALIGN is 16 and an instruction can start at `pc[1] = 1`. The core reads
+two IMEM words each cycle, `instr` (the word holding `pc`) and `instr_next` (the one after).
+
+- **Fetch.** The 32 bits at `pc` are `instr` or, at `pc[1] = 1`, `{instr_next[15:0],
+  instr[31:16]}`. Low bits other than `11` make it a 16-bit instruction, which
+  `rvc_expand.sv` turns into its 32-bit twin; everything after that only sees 32-bit
+  instructions. `0x0000`, the reserved encodings, the F/D loads and stores and RV32's
+  `shamt[5] = 1` shifts raise the decompressor's `illegal` flag, which joins the controller
+  tier (cause 2). HINTs are legal no-ops.
+- **Fetch faults.** A 32-bit instruction at `pc[1] = 1` straddles two words, and both are
+  checked: IMEM region and PMP X (with SPRR/APRR) for the second word too (`pmp_unit`'s
+  `FETCH_HI` match, same per-entry denials). A fault in either is cause 1; `mepc` = `pc`,
+  `mtval` = the address of the half that faulted (`pc` or `pc + 2`).
+- **Alignment.** No jump target is misaligned, so cause 0 never fires. `mepc`, `gxf_epc`,
+  `gxf_vec` and `gxf_tvec` keep bit 1 and read bit 0 as 0 (WARL). Without C they hold what is
+  written, as before.
+- **GXF.** A genter site may be 2-aligned, so `gxf_ret` becomes `{PC[31:1], priv[0]}` (priv is
+  M or U); without C it stays `{PC[31:2], priv}`.
+- **Trap handlers** that skip the trapping instruction must add its length, 2 or 4 (read its
+  low bits); the programs' `start.s` do when built with C (`.if RVC`, see `programs/common.mk`).
+
 ## Multi-cycle units
 
 PAC and RV32M stall the core while they run. The PC, register writes, stores, CSR writes and
@@ -568,13 +593,16 @@ measures the depth in 2-input gate levels (a relative number, not nanoseconds):
 
 | | levels |
 |---|---:|
-| whole core | 40 (82 at the start) |
+| whole core | 40 (82 at the start); 53 with C |
 | security features tied off | 37 |
 | load/store address ready | 19 |
 
 The longest path: register file → AGU → PMP match → fault merge → `exc_valid` → next PC, CSR
 writes, register write. The security features cost 3 to 5 levels, depending on the synthesis
-script. The full history and the ideas
+script. C adds 13 in front of all of it: the instruction is only known after the decompressor
+(about 15 levels from the IMEM word), and decode, the register read and the AGU wait for it.
+A fast path that pulls the register indices and the load/store immediate straight from the
+raw bits, in parallel with the expansion, would win some of that back (not done). The full history and the ideas
 that didn't work are in `devdocs/perf/REPORT.md`.
 
 ## Source files
@@ -588,6 +616,7 @@ All in `src/rtl/`.
 | `controller.sv` | instruction decoder |
 | `alu.sv` | RV32I ALU |
 | `bitmanip_unit.sv` | Zba/Zbb/Zbs (one cycle; log-depth `clz`/`ctz`/`cpop`) |
+| `rvc_expand.sv` | Zca decompressor: a 16-bit instruction to its 32-bit twin |
 | `muldiv_unit.sv` | RV32M multiply/divide |
 | `reg_file.sv` | 32 x 32 registers, 3 read ports (the third for AUT's `rd`) |
 | `csr_unit.sv` | CSRs, trap entry/return, GXF flags |
@@ -604,7 +633,7 @@ refused loads from having side effects (like eating a UART byte).
 
 | Command | Checks |
 |---------|--------|
-| `make test` | QARMA test vectors, 49 riscv-tests, every program in `programs/` (with assertions on) |
+| `make test` | QARMA test vectors, 49 riscv-tests, the PMP/MUL-DIV C models, the decompressor against objdump, every program in `programs/` (with assertions on); on a build with C the programs are compiled compressed |
 | `make test CONFIG=<profile>` | the same on another configuration; programs it can't run are skipped |
 | `make test-configs` | `make test` on every profile in `configs/` |
 | `make config-sweep` | each feature off on its own (and all off): `config_test` checks what's in works and what's out traps |

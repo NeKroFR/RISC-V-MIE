@@ -2,7 +2,8 @@
 // PMP_ENTRIES arrive with a zero config byte, i.e. OFF). With NP = 4 this is the original
 // 4-entry unit exactly (first_n reduces to the old first4 tree).
 module pmp_unit #(
-    parameter int NP = 4
+    parameter int NP = 4,
+    parameter bit FETCH_HI = 1'b0   // a second fetch check (pc_hi), for compressed code
 ) (
     input  logic [8*NP-1:0] pmpcfg,  // pmpcfg0..3: one byte per entry
     input  logic [32*NP-1:0] pmpaddr_bus,   // pmpaddr0..NP-1, 32 bits each
@@ -12,6 +13,9 @@ module pmp_unit #(
 
     // Instruction fetch check
     input  logic [31:0] pc,
+    // With FETCH_HI: the word holding a straddling 32-bit instruction's high half (pc + 2).
+    // The caller uses pmp_instr_fault_hi only for such an instruction.
+    input  logic [31:0] pc_hi,
 
     // Data access check
     input  logic [31:0] data_addr,
@@ -33,6 +37,7 @@ module pmp_unit #(
     input  logic         sprr_en,
 
     output logic        pmp_instr_fault,
+    output logic        pmp_instr_fault_hi,   // the same check at pc_hi (0 without FETCH_HI)
     output logic        pmp_load_fault,
     output logic        pmp_store_fault,
     output logic        perm_overlay,   // load/store denial caused by sprr_lut and/or aprr_mask
@@ -260,6 +265,25 @@ module pmp_unit #(
 
     // Fetch (perf C12): per-entry X denial from CSR state, first-match mux tree on the pc.
     assign pmp_instr_fault = first_n(im, xf, u_nomatch);
+
+    // The high half of a straddling instruction: the same per-entry X denials, matched at
+    // pc_hi. PMP's grain is 4 bytes, so the two words are the only places a fetch can differ.
+    if (FETCH_HI) begin : g_fetch_hi
+        logic [NP-1:0] im_hi;
+        always_comb begin
+            for (int j = 0; j < NP; j++) begin
+                case (A[j])
+                    TOR:     im_hi[j] = (pc_hi[31:2] >= tor_lower[j]) && (pc_hi[31:2] < pmpaddr[j][29:0]);
+                    NA4:     im_hi[j] = (pc_hi[31:2] == pmpaddr[j][29:0]);
+                    NAPOT:   im_hi[j] = ((pc_hi[31:2] ^ pmpaddr[j][29:0]) & napot_mask[j]) == 30'd0;
+                    default: im_hi[j] = 1'b0;
+                endcase
+            end
+        end
+        assign pmp_instr_fault_hi = first_n(im_hi, xf, u_nomatch);
+    end else begin : g_no_fetch_hi
+        assign pmp_instr_fault_hi = 1'b0;
+    end
 
     logic raw_load_fault, raw_store_fault;
     assign pmp_load_fault  = first_n(dm, ldv, data_read & u_nomatch_d);

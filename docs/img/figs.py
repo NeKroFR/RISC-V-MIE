@@ -159,7 +159,8 @@ def all_bitfields():
         ("gxf_ctrl", [(31, 4, "0", "res"), (3, 3, "GT", "ro", "in guarded\nhandler"),
                       (2, 2, "TIG", "ro", "trap in guard\n(sticky)"),
                       (1, 1, "PROTECT", "lock", "write-once"), (0, 0, "G", "ro", "guarded")]),
-        ("gxf_ret", [(31, 2, "return PC [31:2]", "ro", "written by genter, read by gexit"),
+        ("gxf_ret", [(31, 2, "return PC [31:2]", "ro",
+                      "written by genter, read by gexit\n(with C: PC[31:1], then priv[0])"),
                      (1, 0, "priv", "ro")]),
     ])
 

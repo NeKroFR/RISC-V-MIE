@@ -64,7 +64,7 @@ core goes past 40 ks-fast, take them off the result mux's late side the way the 
 **Tests.** `bitmanip_test` against a C model per op (like `muldiv vs C model`), edge values
 (0, all ones, sign bits, shift amounts 0/31); `config_test` per sub-extension.
 
-## 3.3 C: `Zca` (`ENABLE_C`)
+## 3.3 C: `Zca` (`ENABLE_C`): done
 
 The largest change; it touches fetch, PC alignment and a GXF CSR format.
 
@@ -85,3 +85,23 @@ The largest change; it touches fetch, PC alignment and a GXF CSR format.
 **Tests.** `compressed_test` (every Zca form against its 32-bit twin, straddling instructions at
 word boundaries, PMP boundary between the halves, misaligned targets that are now legal); the
 whole suite rebuilt with `-march=..._zca` on the C profiles; riscv-tests `rv32uc`.
+
+**As built.** Everything above, with these choices and findings:
+
+- `instr_next` went in first, unused (db62011); the C-off build is proven equal to it.
+- The decompressor flags every illegal form on a separate `illegal` output, which joins the
+  controller tier (cause 2). A first version zeroed the expansion instead; the wide
+  zero-detects in front of every output bit cost a logic level. It is checked exhaustively against objdump (`sim/verilator/rvc`, `rvc_ref`), not by hand-written
+  twins only: 49152 encodings, 28823 legal. objdump prints `c.addi16sp` with nzimm 0 as a legal
+  `addi sp, sp, 0`; the spec reserves it, the check says so explicitly.
+- `pmp_unit` got a `FETCH_HI` match on `pc_hi` that reuses the per-entry X denials; only a
+  straddling instruction uses it. pmp_ref drives it at every tree size.
+- WARL bit 0 (with C) on `mepc`, `gxf_epc`, `gxf_vec`, `gxf_tvec`. Without C those four keep
+  any written value, as they did before this phase (not `mepc[1:0] = 0` as the spec above
+  assumed): left alone so the C-off build stays provably unchanged.
+- The whole suite runs compressed on C builds. That needed the trap handlers in `start.s` to
+  skip by length (`.if RVC`, assembled only with C, so C-off builds assemble the same code),
+  `.option norvc` around `irq_test`'s vector table, and `NO_RVC` for `fencei_test` (it checks
+  its own code words as 32-bit encodings). No `main.c` changed except `config_test`'s new
+  [C] section and `misa` bit.
+- No upstream `rv32uc` tests: not vendored and the network isn't available.

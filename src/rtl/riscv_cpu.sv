@@ -19,7 +19,8 @@ module riscv_cpu
     parameter bit ENABLE_A        = 1'b1,   // atomics: LR/SC (Zalrsc) and AMOs (Zaamo), word only
     parameter bit ENABLE_ZBA      = 1'b1,   // address generation: sh1add/sh2add/sh3add
     parameter bit ENABLE_ZBB      = 1'b1,   // basic bit manipulation (clz, cpop, min/max, rotates, ...)
-    parameter bit ENABLE_ZBS      = 1'b1    // single-bit ops: bset/bclr/binv/bext (+ immediates)
+    parameter bit ENABLE_ZBS      = 1'b1,   // single-bit ops: bset/bclr/binv/bext (+ immediates)
+    parameter bit ENABLE_C        = 1'b1    // compressed instructions (Zca): IALIGN 16
 ) (
     input logic clk,
     input logic reset,
@@ -57,6 +58,10 @@ module riscv_cpu
     end
 
     logic [31:0] pc_next, pc_plus4, pc_target;
+    logic [31:0] insn;       // the instruction that executes (expanded if compressed)
+    logic        is_c;       // a 16-bit instruction (C)
+    logic        straddle;   // a 32-bit instruction across a word boundary (C)
+    logic        rvc_illegal;   // a reserved / non-Zca 16-bit encoding (C): cause 2
     logic [31:0] rd1, rd2, imm_ext, src_b, alu_result;
     logic [4:0] alu_ctrl;
     logic reg_write, alu_src, branch, jump, jalr, is_store;
@@ -84,7 +89,7 @@ module riscv_cpu
     localparam int NPP = pmp_np(PMP_ENTRIES);   // physical PMP entries (4, 8 or 16)
     logic [8*NPP-1:0] pmpcfg;
     logic [32*NPP-1:0] pmpaddr;
-    logic        pmp_instr_fault;
+    logic        pmp_instr_fault, pmp_instr_fault_hi;
     logic        pmp_load_fault;
     logic        pmp_store_fault;
     logic        is_load;
@@ -132,8 +137,8 @@ module riscv_cpu
     logic [31:0] muldiv_result;
     assign muldiv_start = is_muldiv & ~muldiv_busy;
 
-    assign is_aut       = is_pac & instr[25];   // funct7[0]: 0=sign, 1=auth
-    assign pac_is_da    = instr[12];            // funct3[0]: 0=IA key, 1=DA key
+    assign is_aut       = is_pac & insn[25];   // funct7[0]: 0=sign, 1=auth
+    assign pac_is_da    = insn[12];            // funct3[0]: 0=IA key, 1=DA key
     assign pac_key_selected = pac_is_da ? pac_da_key : pac_ia_key;
     assign qarma_start  = is_pac & ~qarma_busy;
     assign pac_auth_fail = is_aut & qarma_valid & (qarma_result[31:0] != rd3);
@@ -146,8 +151,26 @@ module riscv_cpu
     logic is_lr, is_sc, is_amo;   // A extension (0 without ENABLE_A)
     assign stall = (is_pac & ~qarma_valid) | (is_muldiv & ~muldiv_valid) | (is_wfi & ~wfi_wake);
 
-    // PC
-    assign pc_plus4 = pc + 4;
+    // Fetch. With C (IALIGN 16) an instruction can start at pc[1] = 1: its low half is then
+    // the upper half of `instr`, and a 32-bit one's high half is the lower half of
+    // `instr_next` (it straddles two words). A 16-bit instruction is expanded to its 32-bit
+    // form in front of decode; `insn` is what executes, everywhere below.
+    if (ENABLE_C) begin : g_rvc
+        logic [31:0] fetch_raw;
+        assign fetch_raw = pc[1] ? {instr_next[15:0], instr[31:16]} : instr;
+        assign is_c      = fetch_raw[1:0] != 2'b11;
+        assign straddle  = pc[1] & ~is_c;
+        rvc_expand rvc (.raw(fetch_raw), .x(insn), .illegal(rvc_illegal));
+    end else begin : g_no_rvc
+        assign is_c        = 1'b0;
+        assign straddle    = 1'b0;
+        assign insn        = instr;
+        assign rvc_illegal = 1'b0;
+    end
+
+    // PC. pc_plus4 is the next sequential pc (and the link address): +2 after a 16-bit
+    // instruction.
+    assign pc_plus4 = pc + (is_c ? 32'd2 : 32'd4);
     assign pc_target = jalr ? ((rd1 + imm_ext) & ~32'b1) : (pc + imm_ext);
 
     logic pc_src;
@@ -167,17 +190,17 @@ module riscv_cpu
 
     // Immediate decode
     always_comb begin
-        case (instr[6:0])
+        case (insn[6:0])
             7'b0000011, 7'b0010011, 7'b1100111: // I-type (loads, ALU, jalr)
-                imm_ext = {{20{instr[31]}}, instr[31:20]};
+                imm_ext = {{20{insn[31]}}, insn[31:20]};
             7'b0100011: // S-type
-                imm_ext = {{20{instr[31]}}, instr[31:25], instr[11:7]};
+                imm_ext = {{20{insn[31]}}, insn[31:25], insn[11:7]};
             7'b1100011: // B-type
-                imm_ext = {{19{instr[31]}}, instr[31], instr[7], instr[30:25], instr[11:8], 1'b0};
+                imm_ext = {{19{insn[31]}}, insn[31], insn[7], insn[30:25], insn[11:8], 1'b0};
             7'b1101111: // J-type
-                imm_ext = {{11{instr[31]}}, instr[31], instr[19:12], instr[20], instr[30:21], 1'b0};
+                imm_ext = {{11{insn[31]}}, insn[31], insn[19:12], insn[20], insn[30:21], 1'b0};
             7'b0010111, 7'b0110111: // U-type (auipc, lui)
-                imm_ext = {instr[31:12], 12'b0};
+                imm_ext = {insn[31:12], 12'b0};
             default: imm_ext = 32'b0;
         endcase
     end
@@ -187,11 +210,11 @@ module riscv_cpu
         .ENABLE_ZIFENCEI(ENABLE_ZIFENCEI), .ENABLE_IRQ(ENABLE_IRQ), .ENABLE_A(ENABLE_A),
         .ENABLE_ZBA(ENABLE_ZBA), .ENABLE_ZBB(ENABLE_ZBB), .ENABLE_ZBS(ENABLE_ZBS)
     ) ctrl (
-        .opcode(instr[6:0]),
-        .funct3(instr[14:12]),
-        .funct7(instr[31:25]),
-        .funct12(instr[31:20]),
-        .rs1_rd_zero((instr[19:15] == 5'b0) && (instr[11:7] == 5'b0)),
+        .opcode(insn[6:0]),
+        .funct3(insn[14:12]),
+        .funct7(insn[31:25]),
+        .funct12(insn[31:20]),
+        .rs1_rd_zero((insn[19:15] == 5'b0) && (insn[11:7] == 5'b0)),
         .reg_write(reg_write),
         .result_src(result_src),
         .is_store(is_store),
@@ -225,7 +248,7 @@ module riscv_cpu
     assign gxf_illegal = (is_gexit & ~gxf_g)
                         | (is_gret  & ~gxf_gt)
                         | (is_genter & gxf_g)
-                        | (is_csr & gxf_protect & ~gxf_g & is_guarded_csr(instr[31:20], PMP_ENTRIES, ENABLE_APRR));
+                        | (is_csr & gxf_protect & ~gxf_g & is_guarded_csr(insn[31:20], PMP_ENTRIES, ENABLE_APRR));
 
     // Access to a CSR this core does not implement is illegal(2), not a silent read-0 /
     // swallowed-write (audit F11) -- otherwise absent registers (misa, mie/mip, counters,
@@ -236,7 +259,7 @@ module riscv_cpu
     // Whether a CSR instruction writes: CSRRW/CSRRWI always, CSRRS/CSRRC(I) only with a nonzero
     // rs1 / uimm. A pure read (csrr = csrrs rd, csr, x0) has no write side effects at all.
     logic csr_writes;
-    assign csr_writes = (instr[13:12] == 2'b01) | (instr[19:15] != 5'b0);
+    assign csr_writes = (insn[13:12] == 2'b01) | (insn[19:15] != 5'b0);
     // Zicntr: U-mode reads cycle/time/instret (0xC00-0xC02, 0xC80-0xC82) only with the
     // matching mcounteren bit; without it the access is illegal.
     // (0xC03/0xC83, index 3, are unknown CSRs and trap anyway; the 4th enable bit is 0.)
@@ -245,19 +268,19 @@ module riscv_cpu
     logic       csr_cnt_denied;
     assign cnt_en = {1'b0, mcounteren};
     assign csr_cnt_denied = is_csr & (priv_mode == 2'b00)
-                          & ((instr[31:24] == 8'hC0) | (instr[31:24] == 8'hC8))
-                          & (instr[23:22] == 2'b00) & ~cnt_en[instr[21:20]];
+                          & ((insn[31:24] == 8'hC0) | (insn[31:24] == 8'hC8))
+                          & (insn[23:22] == 2'b00) & ~cnt_en[insn[21:20]];
     logic csr_ro_write;
-    assign csr_ro_write = is_csr & (instr[31:30] == 2'b11) & csr_writes;
-    assign csr_unimpl = csr_ro_write | (is_csr & ~is_known_csr(instr[31:20], PMP_ENTRIES, ENABLE_PAC, ENABLE_KTRR,
+    assign csr_ro_write = is_csr & (insn[31:30] == 2'b11) & csr_writes;
+    assign csr_unimpl = csr_ro_write | (is_csr & ~is_known_csr(insn[31:20], PMP_ENTRIES, ENABLE_PAC, ENABLE_KTRR,
                                                 ENABLE_MTE, ENABLE_APRR, ENABLE_SPRR, ENABLE_GXF,
                                                 ENABLE_ZICNTR))
                       | csr_cnt_denied;
 
-    assign is_load = (instr[6:0] == 7'b0000011) | is_lr;   // LR.W is a word load
+    assign is_load = (insn[6:0] == 7'b0000011) | is_lr;   // LR.W is a word load
 
     // Dedicated address adder (perf C5): rs1 + the memory-op immediate, selected by opcode
-    // bits alone -- custom-1 MTE ops (instr[3]=1) use rs1 only, stores (instr[5]=1) the
+    // bits alone -- custom-1 MTE ops (insn[3]=1) use rs1 only, stores (insn[5]=1) the
     // S-immediate, loads the I-immediate. Equal to the ALU's add on every memory op (asserted
     // below), but skips the controller decode, the src_b mux and the ALU's result select, so
     // the address -- and the PMP/KTRR/MTE checks and the fault merge behind it -- arrive
@@ -266,11 +289,11 @@ module riscv_cpu
     // memory port are all gated by is_load/is_store/is_stg/is_ldg.
     logic        is_memop;
     logic [31:0] agu_imm, agu_addr;
-    assign is_memop = (instr[6:0] == 7'b0000011) | (instr[6:0] == 7'b0100011)
-                    | (instr[6:0] == 7'b0101011) | (ENABLE_A && instr[6:0] == 7'b0101111);
-    assign agu_imm  = instr[3] ? 32'b0
-                    : instr[5] ? {{20{instr[31]}}, instr[31:25], instr[11:7]}
-                    :            {{20{instr[31]}}, instr[31:20]};
+    assign is_memop = (insn[6:0] == 7'b0000011) | (insn[6:0] == 7'b0100011)
+                    | (insn[6:0] == 7'b0101011) | (ENABLE_A && insn[6:0] == 7'b0101111);
+    assign agu_imm  = insn[3] ? 32'b0
+                    : insn[5] ? {{20{insn[31]}}, insn[31:25], insn[11:7]}
+                    :            {{20{insn[31]}}, insn[31:20]};
     assign agu_addr = rd1 + agu_imm;
 
     // Effective data address: the AGU sum with the MTE pointer tag stripped when enabled.
@@ -315,12 +338,13 @@ module riscv_cpu
     assign irg_result = (alu_result & ~mie_pkg::MTE_TAG_MASK) | {4'b0, rand_tag, 24'b0};
     assign ldg_result = (alu_result & ~mie_pkg::MTE_TAG_MASK) | {4'b0, mem_tag, 24'b0};
 
-    pmp_unit #(.NP(NPP)) pmp (
+    pmp_unit #(.NP(NPP), .FETCH_HI(ENABLE_C)) pmp (
         .pmpcfg(pmpcfg),
         .pmpaddr_bus(pmpaddr),
         .priv_mode(priv_mode),
         .data_priv(data_priv),
         .pc(pc),
+        .pc_hi(pc_hi),
         .data_addr(data_addr_eff),
         .data_read(is_load),
         .data_write(is_store | stg_wr),   // A2: STG needs write permission to the granule
@@ -329,6 +353,7 @@ module riscv_cpu
         .sprr_lut(sprr[23:0]),
         .sprr_en(sprr[31]),
         .pmp_instr_fault(pmp_instr_fault),
+        .pmp_instr_fault_hi(pmp_instr_fault_hi),
         .pmp_load_fault(pmp_load_fault),
         .pmp_store_fault(pmp_store_fault),
         .perm_overlay(perm_overlay),
@@ -361,35 +386,43 @@ module riscv_cpu
         load_misaligned  = 1'b0;
         store_misaligned = 1'b0;
         if (is_load) begin
-            case (instr[14:12])
+            case (insn[14:12])
                 3'b001, 3'b101: load_misaligned = data_alo[0]; // lh/lhu
                 3'b010:         load_misaligned = |data_alo;   // lw
                 default: ;                                     // lb/lbu
             endcase
         end
         if (is_store) begin
-            case (instr[14:12])
+            case (insn[14:12])
                 3'b001: store_misaligned = data_alo[0];        // sh
                 3'b010: store_misaligned = |data_alo;          // sw
                 default: ;                                     // sb
             endcase
         end
     end
-    // RV32IM has IALIGN=32, so a taken jump/branch to a non-4-byte target is
+    // Without C, IALIGN=32, so a taken jump/branch to a non-4-byte target is
     // instruction-address-misaligned (F9). Only bit 1 can offend (imms are even, jalr clears
-    // bit 0), but check both for generality.
-    assign instr_addr_misaligned = pc_src & (pc_target[1:0] != 2'b00);
+    // bit 0), but check both for generality. With C (IALIGN=16) every target is aligned:
+    // cause 0 can't happen.
+    assign instr_addr_misaligned = pc_src & (ENABLE_C ? 1'b0 : (pc_target[1:0] != 2'b00));
     // Instruction fetch outside IMEM (0x0000_xxxx): no code lives elsewhere in this Harvard
     // map, so treat it as an instruction access fault instead of silently aliasing IMEM (F12).
     assign fetch_region_fault = (pc[31:16] != 16'h0000);
+    // A straddling instruction's high half (pc + 2, the next word) is checked too: region
+    // here, X in pmp_unit. A fault there is still cause 1, with mtval = pc + 2.
+    logic [31:0] pc_hi;
+    logic        fetch_lo_fault, fetch_hi_fault;
+    assign pc_hi          = {pc[31:2] + 30'd1, 2'b00};
+    assign fetch_lo_fault = pmp_instr_fault | fetch_region_fault;
+    assign fetch_hi_fault = straddle & (pmp_instr_fault_hi | (pc_hi[31:16] != 16'h0000));
 
     // Named fault-tier conditions, highest to lowest priority, and the cumulative "some
     // higher tier is asserted" chain. Single source of truth for both the priority merge
     // below and its full-ladder SVA (audit B2), so the two can't drift.
     logic f_ifetch, f_imis, f_ctrl, f_pac, f_lmis, f_smis, f_ktrr, f_pload, f_pstore, f_mte;
-    assign f_ifetch = pmp_instr_fault | fetch_region_fault;
+    assign f_ifetch = fetch_lo_fault | fetch_hi_fault;
     assign f_imis   = instr_addr_misaligned;
-    assign f_ctrl   = (|trap_cause) | gxf_illegal | csr_unimpl;   // controller trap / illegal (cause 2)
+    assign f_ctrl   = (|trap_cause) | gxf_illegal | csr_unimpl | rvc_illegal;   // controller trap / illegal (cause 2)
     assign f_pac    = pac_auth_fail;
     assign f_lmis   = load_misaligned;
     assign f_smis   = store_misaligned;
@@ -474,19 +507,19 @@ module riscv_cpu
     assign t_imis   = f_imis & ~hi1;
     assign t_pac    = f_pac  & ~hi3;
     assign t_data   = ~hi4;
-    assign trap_val = ({32{t_ifetch}} & pc)
+    assign trap_val = ({32{t_ifetch}} & (fetch_lo_fault ? pc : pc_hi))
                     | ({32{t_imis}}   & pc_target)
                     | ({32{t_pac}}    & rd1)          // the pointer that failed auth
                     | ({32{t_data}}   & data_addr_eff);
 
     // CSR write data: register value for CSRRW/S/C, zero-extended zimm for I-variants
-    assign csr_wdata = instr[14] ? {27'b0, instr[19:15]} : rd1;
+    assign csr_wdata = insn[14] ? {27'b0, insn[19:15]} : rd1;
 
     csr_unit #(
         .ENABLE_M(ENABLE_M), .PMP_ENTRIES(PMP_ENTRIES), .NPP(NPP), .ENABLE_PAC(ENABLE_PAC), .ENABLE_KTRR(ENABLE_KTRR),
         .ENABLE_MTE(ENABLE_MTE), .ENABLE_EMTE(ENABLE_EMTE), .ENABLE_APRR(ENABLE_APRR),
         .ENABLE_SPRR(ENABLE_SPRR), .ENABLE_GXF(ENABLE_GXF), .ENABLE_ZICNTR(ENABLE_ZICNTR),
-        .ENABLE_IRQ(ENABLE_IRQ), .ENABLE_A(ENABLE_A)
+        .ENABLE_IRQ(ENABLE_IRQ), .ENABLE_A(ENABLE_A), .ENABLE_C(ENABLE_C)
     ) csr (
         .clk(clk),
         .reset(reset),
@@ -506,9 +539,9 @@ module riscv_cpu
         .ret_taken(ret_taken),
         .ret_pc(ret_pc),
         .csr_req(is_csr & csr_writes & ~stall),
-        .csr_addr(instr[31:20]),
+        .csr_addr(insn[31:20]),
         .csr_wdata(csr_wdata),
-        .csr_op(instr[14:12]),
+        .csr_op(insn[14:12]),
         .csr_rdata(csr_rdata),
         .priv_mode(priv_mode),
         .data_priv(data_priv),
@@ -541,14 +574,14 @@ module riscv_cpu
 
     reg_file register_file_inst (
         .clk(clk),
-        .rs1(instr[19:15]),
-        .rs2(instr[24:20]),
-        .rd(instr[11:7]),
+        .rs1(insn[19:15]),
+        .rs2(insn[24:20]),
+        .rd(insn[11:7]),
         .wd3(result),
         .we3(reg_write_gated),
         .rd1(rd1),
         .rd2(rd2),
-        .rd_addr2(instr[11:7]),      // 3rd port: reads reg[rd] for AUT
+        .rd_addr2(insn[11:7]),      // 3rd port: reads reg[rd] for AUT
         .rd3(rd3)
     );
 
@@ -568,7 +601,7 @@ module riscv_cpu
         .clk(clk),
         .reset(reset),
         .start(muldiv_start),
-        .op(instr[14:12]),
+        .op(insn[14:12]),
         .a(rd1),
         .b(rd2),
         .result(muldiv_result),
@@ -589,7 +622,7 @@ module riscv_cpu
     // Zba/Zbb/Zbs (result_src 1011). Not built when none of them is.
     logic [31:0] bitmanip_result;
     if (ENABLE_ZBA || ENABLE_ZBB || ENABLE_ZBS) begin : g_bitmanip
-        bitmanip_unit bitmanip (.a(rd1), .b(src_b), .instr(instr), .result(bitmanip_result));
+        bitmanip_unit bitmanip (.a(rd1), .b(src_b), .instr(insn), .result(bitmanip_result));
     end else begin : g_no_bitmanip
         assign bitmanip_result = 32'b0;
     end
@@ -609,7 +642,7 @@ module riscv_cpu
             1'b0: halfv = mem_rdata[15:0];
             1'b1: halfv = mem_rdata[31:16];
         endcase
-        case(instr[14:12])
+        case(insn[14:12])
             3'b000: load_val = {{24{bytev[7]}}, bytev}; // lb
             3'b001: load_val = {{16{halfv[15]}}, halfv}; // lh
             3'b010: load_val = mem_rdata;               // lw
@@ -620,10 +653,10 @@ module riscv_cpu
     end
 
     // A extension. The AMO's new value from the old word (mem_rdata, combinational) and rs2:
-    // one cycle, the read and the write of the same word. funct5 = instr[31:27].
+    // one cycle, the read and the write of the same word. funct5 = insn[31:27].
     logic [31:0] amo_result;
     always_comb begin
-        case (instr[31:27])
+        case (insn[31:27])
             5'b00001: amo_result = rd2;                                              // swap
             5'b00000: amo_result = mem_rdata + rd2;                                  // add
             5'b00100: amo_result = mem_rdata ^ rd2;                                  // xor
@@ -665,7 +698,7 @@ module riscv_cpu
         be_raw = 4'b0000;
         sd_raw = 32'b0;
         if(is_store) begin
-            case(instr[14:12])
+            case(insn[14:12])
                 3'b000: begin // sb
                     case(mem_addr[1:0])
                         2'b00: begin be_raw = 4'b0001; sd_raw[7:0]   = rd2[7:0]; end
@@ -705,7 +738,7 @@ module riscv_cpu
     assign br_lt  = ($signed(rd1) < $signed(rd2));
     assign br_ltu = (rd1 < rd2);
     always_comb begin
-        case(instr[14:12])
+        case(insn[14:12])
             3'b000: taken = branch &  br_eq;   // beq
             3'b001: taken = branch & ~br_eq;   // bne
             3'b100: taken = branch &  br_lt;   // blt
@@ -747,7 +780,7 @@ module riscv_cpu
         is_genter |=> (pc == $past(trap_pc)));
     // Once PROTECT is set, a non-guarded CSR touch on the guarded-only set is always illegal.
     assert property (@(posedge clk) disable iff (reset)
-        (is_csr & gxf_protect & ~gxf_g & is_guarded_csr(instr[31:20], PMP_ENTRIES, ENABLE_APRR)) |-> (trap_cause_merged != 5'd0));
+        (is_csr & gxf_protect & ~gxf_g & is_guarded_csr(insn[31:20], PMP_ENTRIES, ENABLE_APRR)) |-> (trap_cause_merged != 5'd0));
     // B2: each tier, when it is the highest asserted fault (~hi_{k-1}), yields exactly its
     // cause; with the completeness pair below this pins the merge to the top fault in every
     // combination, catching a reorder the per-primitive tests never exercise together.

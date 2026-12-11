@@ -1,6 +1,7 @@
 // pmp_unit vs a C model of the PMP decision (first match wins, SPRR remap ANDed with the raw
 // code, then the matched entry's APRR slot, the L/M-mode rule, the U no-match rule; an AMO's
-// write also needs R). NPV = the physical entry count the RTL was built with (4, 8 or 16).
+// write also needs R; the second fetch check, FETCH_HI, at pc_hi). NPV = the physical entry
+// count the RTL was built with (4, 8 or 16).
 #include "Vpmp_unit.h"
 #include "verilated.h"
 #include <cstdint>
@@ -35,6 +36,8 @@ int main(int argc, char **argv) {
         int sen = rng() % 2, pm = (rng() % 2) ? 3 : 0, dp = (rng() % 2) ? 3 : 0;
         uint32_t pc = addrs[rng() % 6] + ((rng() % 4) ? 0 : (r32() & 0xFFC));
         uint32_t da = addrs[rng() % 6] + ((rng() % 4) ? 0 : (r32() & 0xFFC));
+        // A straddling instruction's high half is in the next word; sometimes anywhere.
+        uint32_t ph = (rng() % 4) ? pc + 4 : addrs[rng() % 6] + (r32() & 0xFFC);
         // One direction at a time, as the core drives it (an AMO will need both: phase 3.1).
         int op = rng() % 3, rd = op == 1, wr = op == 2;
         int rmw = wr && (rng() % 2);   // an AMO: a write that also needs R
@@ -57,7 +60,7 @@ int main(int argc, char **argv) {
         for (int j = 0; j < NPV; j++) m->pmpaddr_bus[j] = pa[j];
         m->aprr_mask = aprr;
         m->sprr_lut = lut; m->sprr_en = sen; m->priv_mode = pm; m->data_priv = dp;
-        m->pc = pc; m->data_addr = da; m->data_read = rd; m->data_write = wr;
+        m->pc = pc; m->pc_hi = ph; m->data_addr = da; m->data_read = rd; m->data_write = wr;
         m->data_rmw = rmw;
         m->eval();
 
@@ -77,16 +80,19 @@ int main(int argc, char **argv) {
             int rm = sen ? (((lut >> (3 * code)) & 7) & code) : code;
             return rm & (int)((aprr >> (3 * j)) & 7);
         };
-        int fi = -1, fd = -1;
+        auto ifault = [&](uint32_t a) -> int {
+            int fi = -1;
+            for (int j = 0; j < NPV && fi < 0; j++) if (match(j, a)) fi = j;
+            if (fi < 0) return (pm == 0) && any;
+            int e = eff(fi, true);
+            return (pm == 3) ? ((cfg[fi] >> 7) && !(e & 4)) : !(e & 4);
+        };
+        int fd = -1, fi = -1;
         for (int j = 0; j < NPV; j++) {
             if (fi < 0 && match(j, pc)) fi = j;
             if (fd < 0 && match(j, da)) fd = j;
         }
-        int ei, el[2], es[2];   // [0] raw PMP, [1] with the overlays
-        if (fi >= 0) {
-            int e = eff(fi, true);
-            ei = (pm == 3) ? ((cfg[fi] >> 7) && !(e & 4)) : !(e & 4);
-        } else ei = (pm == 0) && any;
+        int ei = ifault(pc), eh = ifault(ph), el[2], es[2];   // [0] raw PMP, [1] with the overlays
         for (int ov = 0; ov < 2; ov++) {
             if (fd >= 0) {
                 int e = eff(fd, ov);
@@ -99,13 +105,13 @@ int main(int argc, char **argv) {
             }
         }
         int lo = el[1] && !el[0], so = es[1] && !es[0];
-        if (m->pmp_instr_fault != ei || m->pmp_load_fault != el[1] || m->pmp_store_fault != es[1] ||
+        if (m->pmp_instr_fault != ei || m->pmp_instr_fault_hi != eh || m->pmp_load_fault != el[1] || m->pmp_store_fault != es[1] ||
             m->pmp_data_fault != (el[1] | es[1]) || m->load_overlay != lo || m->store_overlay != so ||
             m->perm_overlay != (lo | so)) {
             if (errs < 5)
-                printf("MISMATCH it=%ld fi=%d fd=%d got i%d l%d s%d lo%d so%d exp i%d l%d s%d lo%d so%d\n",
-                       it, fi, fd, m->pmp_instr_fault, m->pmp_load_fault, m->pmp_store_fault,
-                       m->load_overlay, m->store_overlay, ei, el[1], es[1], lo, so);
+                printf("MISMATCH it=%ld fi=%d fd=%d got i%d h%d l%d s%d lo%d so%d exp i%d h%d l%d s%d lo%d so%d\n",
+                       it, fi, fd, m->pmp_instr_fault, m->pmp_instr_fault_hi, m->pmp_load_fault,
+                       m->pmp_store_fault, m->load_overlay, m->store_overlay, ei, eh, el[1], es[1], lo, so);
             errs++;
         }
     }

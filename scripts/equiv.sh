@@ -48,7 +48,7 @@ case "${W%%/*}" in .synth*) ;; *) echo "EQUIV_WORK must be under a .synth* scrat
 FAILLOG="${EQUIV_FAIL_LOG:-.equiv-fail.log}"
 rm -rf "$W"; mkdir -p "$W/gold_src"
 [ -n "${KEEP:-}" ] || trap 'rm -rf "$W"' EXIT   # KEEP=1 keeps the work dir
-MODS="mie_pkg alu bitmanip_unit controller csr_unit mte_unit muldiv_unit pmp_unit qarma64 reg_file riscv_cpu"
+MODS="mie_pkg alu bitmanip_unit controller csr_unit mte_unit muldiv_unit pmp_unit qarma64 reg_file riscv_cpu rvc_expand"
 # A module a side doesn't have (added after REF, or a GATE copy without it) is left out of that
 # side: an off build doesn't instantiate it, and a missing module that IS used fails `hierarchy`.
 GOLD_MODS=""

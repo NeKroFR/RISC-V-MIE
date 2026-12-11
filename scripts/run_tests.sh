@@ -70,6 +70,16 @@ if { [ -z "$ONLY" ] || [ "$ONLY" = "pmp_ref" ]; } && cfg has pmp1; then
     fi
 fi
 
+if { [ -z "$ONLY" ] || [ "$ONLY" = "rvc_ref" ]; } && cfg has c; then
+    echo "== rvc_expand vs objdump (every 16-bit encoding) =="
+    if rv_out="$(make -C "$ROOT/sim/verilator/rvc" run 2>&1)"; then
+        printf "  %-20s PASS\n" "rvc_ref"; pass=$((pass+1))
+    else
+        printf "  %-20s FAIL\n" "rvc_ref"; fail=$((fail+1)); failed_list="$failed_list rvc_ref"
+        printf '%s\n' "$rv_out" | grep -E "MISMATCH|rvc_check|Error" | head -20 | sed 's/^/      /'
+    fi
+fi
+
 if [ -z "$ONLY" ] || [ "$ONLY" = "riscv_tests" ]; then
     echo "== riscv-tests =="
     rvt_out="$(WITH_M="$(cfg has m && echo 1 || echo 0)" sh "$ROOT/programs/riscv-tests/run.sh" 2>&1)"

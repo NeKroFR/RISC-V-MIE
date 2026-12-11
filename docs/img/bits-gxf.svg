@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="831" height="204" viewBox="0 0 831 204">
+<svg xmlns="http://www.w3.org/2000/svg" width="831" height="218" viewBox="0 0 831 218">
 <defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0D32B2"/></marker></defs>
 <rect width="100%" height="100%" fill="#ffffff"/>
 <text x="16.0" y="56.0" font-family="'Source Code Pro', Menlo, Consolas, monospace" font-size="15" font-weight="700" fill="#0f172a" text-anchor="start">gxf_ctrl</text>
@@ -28,6 +28,7 @@
 <text x="433.2" y="155.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#0f172a" text-anchor="middle">return PC [31:2]</text>
 <text x="433.2" y="128.0" font-family="'Source Code Pro', Menlo, Consolas, monospace" font-size="11" fill="#475569" text-anchor="middle">31:2</text>
 <text x="433.2" y="182.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" fill="#475569" text-anchor="middle">written by genter, read by gexit</text>
+<text x="433.2" y="196.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" fill="#475569" text-anchor="middle">(with C: PC[31:1], then priv[0])</text>
 <rect x="763.2" y="134.0" width="51.8" height="32.0" rx="2" fill="#dcfce7" stroke="#166534" stroke-width="1.5"/>
 <text x="789.1" y="155.0" font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#0f172a" text-anchor="middle">priv</text>
 <text x="789.1" y="128.0" font-family="'Source Code Pro', Menlo, Consolas, monospace" font-size="11" fill="#475569" text-anchor="middle">1:0</text>

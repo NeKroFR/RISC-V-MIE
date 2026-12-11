@@ -17,7 +17,8 @@ module Top #(
     parameter bit ENABLE_A        = 1'b1,
     parameter bit ENABLE_ZBA      = 1'b1,
     parameter bit ENABLE_ZBB      = 1'b1,
-    parameter bit ENABLE_ZBS      = 1'b1
+    parameter bit ENABLE_ZBS      = 1'b1,
+    parameter bit ENABLE_C        = 1'b1
 ) (
     input logic clk,
     input logic reset,
@@ -152,7 +153,8 @@ module Top #(
         .ENABLE_APRR(ENABLE_APRR), .ENABLE_SPRR(ENABLE_SPRR), .ENABLE_GXF(ENABLE_GXF),
         .ENABLE_ZIFENCEI(ENABLE_ZIFENCEI), .ENABLE_ZICNTR(ENABLE_ZICNTR),
         .ENABLE_IRQ(ENABLE_IRQ), .ENABLE_A(ENABLE_A),
-        .ENABLE_ZBA(ENABLE_ZBA), .ENABLE_ZBB(ENABLE_ZBB), .ENABLE_ZBS(ENABLE_ZBS)
+        .ENABLE_ZBA(ENABLE_ZBA), .ENABLE_ZBB(ENABLE_ZBB), .ENABLE_ZBS(ENABLE_ZBS),
+        .ENABLE_C(ENABLE_C)
     ) cpu (
         .clk(clk),
         .reset(reset),

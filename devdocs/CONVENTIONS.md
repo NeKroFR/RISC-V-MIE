@@ -153,7 +153,13 @@ N=3000000`. A latency change must update `MUL_LAT`/`DIV_LAT` in its Makefile.
 
 `sim/verilator/pmp/` does the same for `pmp_unit` (`make test T=pmp_ref`): 300k random
 vectors at each match-tree size (NP = 4, 8, 16) against a C model of first match, SPRR, APRR,
-the lock/M-mode rule and the raw-vs-overlay split, with the unit's own SVAs on.
+the lock/M-mode rule and the raw-vs-overlay split (and the second, high-half fetch check that
+C builds use), with the unit's own SVAs on.
+
+`sim/verilator/rvc/` checks the Zca decompressor exhaustively (`make test T=rvc_ref`, builds
+with C): every 16-bit encoding, against the GNU disassembler (`scripts/rvc_check.py`). A legal
+one must expand to a 32-bit word objdump prints the same way; anything else (0x0000, reserved,
+F/D, RV32 `shamt[5]`) must raise `illegal`.
 
 The core is configurable (`ENABLE_*`, `PMP_ENTRIES` on `Top`; devdocs/phases/phase-v2-1-config.md).
 `programs/config_test` checks that the build is what software sees: a built-in feature's
@@ -190,6 +196,11 @@ and says why.
 - DMEM `0x80000000-0x800003FF` is reserved by `linker.ld` for fixed-address test words: the trap
   mailbox `start.s` writes (`0x80000100` mcause, `0x104` M-mode return, `0x108` mtval, `0x10C`)
   and scratch targets like `0x80000200`. Program data starts at `0x80000400`.
+- Compressed code: on a build with C, programs are compiled with `c` in `-march`, so a trapping
+  instruction may be 2 bytes. A handler that resumes after it must skip its length (read its
+  low two bits); `start.s` does under `.if RVC` (`common.mk` defines `RVC`). A table of jumps
+  that must stay 4 bytes each needs `.option norvc`. A program that reads its own instruction
+  words as 32-bit encodings sets `NO_RVC := 1` in its Makefile (`fencei_test`).
 
 ## Style contract (SystemVerilog)
 

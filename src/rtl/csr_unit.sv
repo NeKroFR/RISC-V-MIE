@@ -16,7 +16,8 @@ module csr_unit
     parameter bit ENABLE_GXF  = 1'b1,
     parameter bit ENABLE_ZICNTR = 1'b1,
     parameter bit ENABLE_IRQ    = 1'b1,
-    parameter bit ENABLE_A      = 1'b1
+    parameter bit ENABLE_A      = 1'b1,
+    parameter bit ENABLE_C      = 1'b1
 ) (
     input  logic        clk,
     input  logic        reset,
@@ -137,7 +138,7 @@ module csr_unit
     // exceptions self-handle, so MRET no longer restores G; the bit reads 0 (WPRI).
     logic        G;
     logic [31:0] gxf_vec;    // 0x7D1: guarded entry vector, frozen once gxf_protect is set
-    logic [31:0] gxf_ret;    // 0x7D2: {PC[31:2], priv} saved by genter, restored by gexit (HW-only)
+    logic [31:0] gxf_ret;    // 0x7D2: {PC[31:2], priv} ({PC[31:1], priv[0]} with C) saved by genter, restored by gexit (HW-only)
     logic        gxf_protect;      // gxf_ctrl bit1, write-once
     logic        gxf_trap_in_guard; // gxf_ctrl bit2, sticky (set on any trap taken while G=1)
     // GXF guarded exceptions (Phase 6): a trap while G=1 vectors to gxf_tvec, staying
@@ -250,6 +251,7 @@ module csr_unit
     localparam logic [31:0] MISA = (32'd1 << 30) | (32'd1 << 8) | (32'd1 << 20)
                                  | (ENABLE_M ? (32'd1 << 12) : 32'd0)
                                  | (ENABLE_A ? (32'd1 << 0) : 32'd0)
+                                 | (ENABLE_C ? (32'd1 << 2) : 32'd0)
                                  | ((ENABLE_PAC || ENABLE_KTRR || ENABLE_MTE || ENABLE_APRR
                                      || ENABLE_SPRR || ENABLE_GXF) ? (32'd1 << 23) : 32'd0);
 
@@ -466,11 +468,26 @@ module csr_unit
                                  : csr_new_val;
     assign nx_mtval  = exc_valid ? (irq_take ? 32'b0 : trap_val) : csr_new_val;
 
+    // gxf_ret (saved by genter, see en_gxf_ret below).
+    // Format: {PC[31:2], priv}. With C the return address may be 2-aligned, so it becomes
+    // {PC[31:1], priv[0]}: priv is M (11) or U (00), one bit tells them apart.
+    logic [31:0] gxf_ret_save, gxf_ret_pc;
+    logic [1:0]  gxf_ret_priv;
+    if (ENABLE_C) begin : g_gxf_ret_c
+        assign gxf_ret_save = {pc_plus4[31:1], priv_mode[0]};
+        assign gxf_ret_pc   = {gxf_ret[31:1], 1'b0};
+        assign gxf_ret_priv = {2{gxf_ret[0]}};
+    end else begin : g_gxf_ret
+        assign gxf_ret_save = {pc_plus4[31:2], priv_mode};
+        assign gxf_ret_pc   = {gxf_ret[31:2], 2'b00};
+        assign gxf_ret_priv = gxf_ret[1:0];
+    end
+
     // Privilege: M on a kernel trap, MPP on mret, the saved mode on gexit.
     logic       en_priv;
     logic [1:0] nx_priv;
     assign en_priv = exc_valid ? (go & ~g_trap) : (go & (s_mret | s_gexit));
-    assign nx_priv = exc_valid ? 2'b11 : (s_mret ? mstatus[12:11] : gxf_ret[1:0]);
+    assign nx_priv = exc_valid ? 2'b11 : (s_mret ? mstatus[12:11] : gxf_ret_priv);
 
     // G rises only on genter (which lands at the frozen gxf_vec); MRET never raises it (A1).
     // It falls on mret, gexit and a nested guarded fault.
@@ -504,6 +521,12 @@ module csr_unit
     // upstream and arrives here as an exception. Saves PC+4 (call-gate return), not PC.
     logic en_gxf_ret;
     assign en_gxf_ret = (go & s_genter) & ~exc_valid;
+    // A PC-holding CSR (mepc, gxf_epc, gxf_vec, gxf_tvec): with C, bit 0 is always 0 (WARL),
+    // so no return or vector can make the pc odd. Without C they keep what is written, as
+    // before (the fetch ignores pc[1:0] then).
+    function automatic logic [31:0] pc_warl(input logic [31:0] v);
+        pc_warl = ENABLE_C ? {v[31:1], 1'b0} : v;
+    endfunction
 
     // MTE async fault: sticky, only the first fault is latched until software clears it.
     // mte_status is clear-only for software: hardware sets it, csrc clears it.
@@ -585,7 +608,7 @@ module csr_unit
                 mtvec_vec <= ENABLE_IRQ && csr_new_val[1:0] == 2'b01;
             end
             if (en_mscratch) mscratch <= csr_new_val;
-            if (en_mepc)     mepc     <= nx_mepc;
+            if (en_mepc)     mepc     <= pc_warl(nx_mepc);
             if (en_mcause)   mcause   <= nx_mcause;
             if (en_mtval)    mtval    <= nx_mtval;
             for (int i = 0; i < 4; i++) begin
@@ -612,10 +635,10 @@ module csr_unit
             if (en_GT)          GT          <= nx_GT;
             if (en_gtig)        gxf_trap_in_guard <= nx_gtig;
             if (en_gxf_protect) gxf_protect <= csr_new_val[1];
-            if (en_gxf_vec)     gxf_vec     <= csr_new_val;
-            if (en_gxf_tvec)    gxf_tvec    <= csr_new_val;
-            if (en_gxf_ret)     gxf_ret     <= {pc_plus4[31:2], priv_mode};
-            if (en_gxf_epc)     gxf_epc     <= nx_gxf_epc;
+            if (en_gxf_vec)     gxf_vec     <= pc_warl(csr_new_val);
+            if (en_gxf_tvec)    gxf_tvec    <= pc_warl(csr_new_val);
+            if (en_gxf_ret)     gxf_ret     <= gxf_ret_save;
+            if (en_gxf_epc)     gxf_epc     <= pc_warl(nx_gxf_epc);
             if (en_gxf_rec) begin
                 gxf_cause <= {27'b0, trap_cause};
                 gxf_tval  <= trap_val;
@@ -639,7 +662,7 @@ module csr_unit
         else if (is_genter)
             ret_pc = gxf_vec;
         else if (is_gexit & G_on)
-            ret_pc = {gxf_ret[31:2], 2'b00};
+            ret_pc = gxf_ret_pc;
         else if (is_gret & GT_on)
             ret_pc = gxf_epc;                      // Phase 6: resume faulted guarded code
         else
