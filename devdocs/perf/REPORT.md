@@ -90,8 +90,10 @@ simulation against the previous engine (QARMA 20,000 vectors + KAT; M-ext 200,00
 edge operands), with constant latency. C15 to C18 were checked against a C model of RV32M
 (3.5M to 5.5M ops each: exhaustive small operands, all pairs of 217 edge values, random, resets
 mid-op, exact latency on every op), on the RTL and on yosys gate netlists (2.8M to 4.0M ops).
-They change only `muldiv_unit.sv`, ports unchanged. That test now runs in `make test`
-(`sim/verilator/muldiv/`).
+They change only `muldiv_unit.sv`, ports unchanged, and the rest of the core is proven
+untouched: `make equiv` of `2b44e55` (C18 plus operand isolation) against `010f202` (before
+C16) with `muldiv_unit` black-boxed is EQUIVALENT (125/125 registers, 2712 points). That test
+now runs in `make test` (`sim/verilator/muldiv/`).
 
 ## The `make equiv` soundness bug (found and fixed 2026-12-09)
 
