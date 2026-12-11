@@ -33,6 +33,10 @@ for dir in "$ROOT"/programs/*/; do
     if ! grep -q "passed, " "$dir/main.c"; then
         continue  # demo/interactive programs have no fixed cycle count
     fi
+    # Benched on the default build: a program needing more (e.g. pmp16) has no cycle count here.
+    if [ -f "$dir/requires" ] && [ -n "$(python3 "$ROOT/scripts/config.py" full missing "$dir/requires")" ]; then
+        continue
+    fi
 
     if ! ( cd "$dir" && make >/dev/null 2>&1 ); then
         printf "  %-20s FAIL (build)\n" "$name"; regressed=1; continue
