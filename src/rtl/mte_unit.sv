@@ -5,7 +5,11 @@
 // 0 is the untagged/wildcard value and never mismatches; tag 0xF is poison and always
 // mismatches (EMTE canonical validation). Async mode (mte_ctrl.SYNC=0) latches a sticky
 // status bit for software to poll; sync mode (EMTE) raises a precise trap instead.
-module mte_unit (
+module mte_unit #(
+    // v2 config: without EMTE there is no poison tag and no STRICT; SYNC is tied off upstream
+    // (mte_ctrl is WARL), so a mismatch only ever sets the async status.
+    parameter bit ENABLE_EMTE = 1'b1
+) (
     input  logic clk,
     input  logic reset,
 
@@ -51,9 +55,9 @@ module mte_unit (
     // free). STRICT additionally faults an untagged (tag-0) pointer on a colored granule.
     logic match_fail;
     assign match_fail = en & in_dmem & (is_load | is_store) & (
-                             (mem_tag == 4'hF)
+                             (ENABLE_EMTE & mem_tag == 4'hF)
                            | (ptr_tag != mem_tag & ptr_tag != 4'h0)
-                           | (strict & ptr_tag == 4'h0 & mem_tag != 4'h0) );
+                           | (ENABLE_EMTE & strict & ptr_tag == 4'h0 & mem_tag != 4'h0) );
 
     assign tag_sync_fault = match_fail &  sync;  // EMTE: precise trap on the faulting instruction
     assign tag_async_set  = match_fail & ~sync;  // MTE: sticky status bit only

@@ -1,6 +1,19 @@
 module riscv_cpu
     import mie_pkg::*;
-(
+#(
+    // v2 configuration (devdocs/phases/phase-v2-1-config.md). Defaults build every feature.
+    // A feature built without has its opcodes decode illegal (cause 2), its CSRs trap as
+    // unknown, its state tied to its reset value and its fault never firing.
+    parameter bit ENABLE_M    = 1'b1,   // RV32M multiply/divide
+    parameter bit ENABLE_PAC  = 1'b1,   // pointer authentication (custom-0, keys 0x7C0-0x7C7)
+    parameter bit ENABLE_KTRR = 1'b1,   // kernel text read-only region (0x7C8-0x7CA)
+    parameter int PMP_ENTRIES = 4,      // physical memory protection entries
+    parameter bit ENABLE_MTE  = 1'b1,   // memory tagging (custom-1, 0x7CB-0x7CE)
+    parameter bit ENABLE_EMTE = 1'b1,   // sync/strict/poison tagging (needs MTE)
+    parameter bit ENABLE_APRR = 1'b1,   // per-entry permission overlay (needs PMP)
+    parameter bit ENABLE_SPRR = 1'b1,   // permission-index remap (needs PMP)
+    parameter bit ENABLE_GXF  = 1'b1    // guarded execution (custom-2, 0x7D1-0x7D7)
+) (
     input logic clk,
     input logic reset,
     output logic [31:0] pc,
@@ -14,6 +27,17 @@ module riscv_cpu
     // not have one.
     output logic       mem_re
 );
+    // Configuration checks: a nonsensical combination stops elaboration, in every tool.
+    if (ENABLE_EMTE && !ENABLE_MTE) begin : g_cfg_emte
+        $fatal(1, "riscv_cpu: ENABLE_EMTE needs ENABLE_MTE");
+    end
+    if ((ENABLE_APRR || ENABLE_SPRR) && PMP_ENTRIES == 0) begin : g_cfg_overlay
+        $fatal(1, "riscv_cpu: ENABLE_APRR/ENABLE_SPRR need PMP_ENTRIES > 0");
+    end
+    if (PMP_ENTRIES != 4) begin : g_cfg_pmp
+        $fatal(1, "riscv_cpu: only PMP_ENTRIES = 4 is supported so far");
+    end
+
     logic [31:0] pc_next, pc_plus4, pc_target;
     logic [31:0] rd1, rd2, imm_ext, src_b, alu_result;
     logic [4:0] alu_ctrl;
@@ -136,7 +160,9 @@ module riscv_cpu
         endcase
     end
 
-    controller ctrl (
+    controller #(
+        .ENABLE_M(ENABLE_M), .ENABLE_PAC(ENABLE_PAC), .ENABLE_MTE(ENABLE_MTE), .ENABLE_GXF(ENABLE_GXF)
+    ) ctrl (
         .opcode(instr[6:0]),
         .funct3(instr[14:12]),
         .funct7(instr[31:25]),
@@ -176,7 +202,8 @@ module riscv_cpu
     // swallowed-write (audit F11) -- otherwise absent registers (misa, mie/mip, counters,
     // triggers) would masquerade as present.
     logic csr_unimpl;
-    assign csr_unimpl = is_csr & ~is_known_csr(instr[31:20]);
+    assign csr_unimpl = is_csr & ~is_known_csr(instr[31:20], PMP_ENTRIES, ENABLE_PAC, ENABLE_KTRR,
+                                               ENABLE_MTE, ENABLE_APRR, ENABLE_SPRR, ENABLE_GXF);
 
     assign is_load = (instr[6:0] == 7'b0000011);
 
@@ -212,7 +239,7 @@ module riscv_cpu
     logic stg_wr;
     assign stg_wr = is_stg & mte_ctrl[3] & (data_addr_eff[31:16] == 16'h8000);
 
-    mte_unit mte (
+    mte_unit #(.ENABLE_EMTE(ENABLE_EMTE)) mte (
         .clk(clk),
         .reset(reset),
         .en(mte_ctrl[0]),
@@ -396,7 +423,11 @@ module riscv_cpu
     // CSR write data: register value for CSRRW/S/C, zero-extended zimm for I-variants
     assign csr_wdata = instr[14] ? {27'b0, instr[19:15]} : rd1;
 
-    csr_unit csr (
+    csr_unit #(
+        .PMP_ENTRIES(PMP_ENTRIES), .ENABLE_PAC(ENABLE_PAC), .ENABLE_KTRR(ENABLE_KTRR),
+        .ENABLE_MTE(ENABLE_MTE), .ENABLE_EMTE(ENABLE_EMTE), .ENABLE_APRR(ENABLE_APRR),
+        .ENABLE_SPRR(ENABLE_SPRR), .ENABLE_GXF(ENABLE_GXF)
+    ) csr (
         .clk(clk),
         .reset(reset),
         .stall(stall),

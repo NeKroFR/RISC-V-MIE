@@ -1,4 +1,10 @@
-module controller (
+// Decode. A feature built without (v2 config parameters) has its opcodes decode as illegal.
+module controller #(
+    parameter bit ENABLE_M   = 1'b1,
+    parameter bit ENABLE_PAC = 1'b1,
+    parameter bit ENABLE_MTE = 1'b1,
+    parameter bit ENABLE_GXF = 1'b1
+) (
     input logic [6:0] opcode,
     input logic [2:0] funct3,
     input logic [6:0] funct7,
@@ -60,16 +66,17 @@ module controller (
             7'b0110011: begin // R-type
                 reg_write = 1;
                 alu_op = 2'b10;
-                // Legal funct7 set (F10): base 0000000, sub/sra 0100000, M-ext 0000001.
+                // Legal funct7 set (F10): base 0000000, sub/sra 0100000, M-ext 0000001 (with M).
                 case (funct3)
                     3'b000, 3'b101:
-                        if (!(funct7 == 7'b0000000 || funct7 == 7'b0100000 || funct7 == 7'b0000001))
+                        if (!(funct7 == 7'b0000000 || funct7 == 7'b0100000
+                              || (ENABLE_M && funct7 == 7'b0000001)))
                             trap_cause = 4'd2;
                     default:
-                        if (!(funct7 == 7'b0000000 || funct7 == 7'b0000001))
+                        if (!(funct7 == 7'b0000000 || (ENABLE_M && funct7 == 7'b0000001)))
                             trap_cause = 4'd2;
                 endcase
-                if (funct7 == 7'b0000001) begin // RV32M: result comes from muldiv_unit
+                if (ENABLE_M && funct7 == 7'b0000001) begin // RV32M: result comes from muldiv_unit
                     is_muldiv  = 1;
                     result_src = 4'b1001;
                 end
@@ -138,7 +145,7 @@ module controller (
                     end
                 end
             end
-            7'b0001011: begin // custom-0: PAC
+            7'b0001011: if (!ENABLE_PAC) trap_cause = 4'd2; else begin // custom-0: PAC
                 is_pac = 1;
                 if (funct7[0] == 1'b0) begin
                     // PACIA / PACDA: write the computed tag to rd
@@ -147,7 +154,7 @@ module controller (
                 end
                 // AUTIA / AUTDA: no reg write, trap handled in riscv_cpu
             end
-            7'b0101011: begin // custom-1 MTE: IRG/STG/LDG. Address is rs1 only.
+            7'b0101011: if (!ENABLE_MTE) trap_cause = 4'd2; else begin // custom-1 MTE: IRG/STG/LDG (rs1 only)
                 alu_src = 1; // src_b = imm (=0), so alu_result = rs1; rs2 can't corrupt the address
                 case (funct3)
                     3'b000: begin reg_write = 1; result_src = 4'b0111; is_irg = 1; end // IRG rd,rs1
@@ -156,7 +163,7 @@ module controller (
                     default: trap_cause = 4'd2;
                 endcase
             end
-            7'b1011011: begin // custom-2: GXF (genter/gexit/gret). All route via trap_taken/trap_pc.
+            7'b1011011: if (!ENABLE_GXF) trap_cause = 4'd2; else begin // custom-2: GXF genter/gexit/gret
                 if (funct3 == 3'b000) begin
                     if (funct7 == 7'b0000000) begin // genter rs1 (M-mode only; nested G=1 caught in riscv_cpu)
                         if (priv_mode == 2'b11)

@@ -60,8 +60,10 @@ echo "== equivalence: working tree vs $REF (riscv_cpu, flattened) =="
 
 prep() {   # $1 = gold|gate
     printf 'read_verilog -sv %s\n' "$(for m in $MODS; do printf '%s ' "$W/$1/$m.sv"; done)"
-    printf 'hierarchy -top riscv_cpu\n'
+    # Black-box BEFORE hierarchy: a parameterized instance would otherwise be derived into a
+    # \$paramod copy that `blackbox <name>` no longer names, and get flattened in.
     [ -z "$BBOX" ] || printf 'blackbox %s\n' "$BBOX"
+    printf 'hierarchy -top riscv_cpu\n'
     printf 'proc; chformal -remove; flatten; memory_map; opt_clean\n'
     printf 'write_json %s\n' "$W/$1_pre.json"
 }

@@ -1,6 +1,16 @@
 module Top #(
     parameter int IMEM_SIZE = 16384, // 64KB
-    parameter int DMEM_SIZE = 16384  // 64KB
+    parameter int DMEM_SIZE = 16384, // 64KB
+    // Core configuration (see riscv_cpu and devdocs/phases/phase-v2-1-config.md).
+    parameter bit ENABLE_M    = 1'b1,
+    parameter bit ENABLE_PAC  = 1'b1,
+    parameter bit ENABLE_KTRR = 1'b1,
+    parameter int PMP_ENTRIES = 4,
+    parameter bit ENABLE_MTE  = 1'b1,
+    parameter bit ENABLE_EMTE = 1'b1,
+    parameter bit ENABLE_APRR = 1'b1,
+    parameter bit ENABLE_SPRR = 1'b1,
+    parameter bit ENABLE_GXF  = 1'b1
 ) (
     input logic clk,
     input logic reset,
@@ -103,7 +113,11 @@ module Top #(
     end
 
     // Initialize the CPU
-    riscv_cpu cpu (
+    riscv_cpu #(
+        .ENABLE_M(ENABLE_M), .ENABLE_PAC(ENABLE_PAC), .ENABLE_KTRR(ENABLE_KTRR),
+        .PMP_ENTRIES(PMP_ENTRIES), .ENABLE_MTE(ENABLE_MTE), .ENABLE_EMTE(ENABLE_EMTE),
+        .ENABLE_APRR(ENABLE_APRR), .ENABLE_SPRR(ENABLE_SPRR), .ENABLE_GXF(ENABLE_GXF)
+    ) cpu (
         .clk(clk),
         .reset(reset),
         .pc(pc),

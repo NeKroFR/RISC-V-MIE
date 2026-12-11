@@ -7,7 +7,8 @@
 #   1. strip SVA (named `property` blocks + concurrent assert/assume/cover property);
 #   2. rewrite `return EXPR;` inside functions to `<fname> = EXPR;` (the frontend chokes on
 #      `return` with a compound expression, but accepts function-name assignment);
-#   3. move `import pkg::*;` that sits between the module name and its port list to file scope;
+#   3. move `import pkg::*;` that sits between the module name and its parameter/port list to
+#      file scope;
 #   4. flatten unpacked array PORTS (`... name [N]`) to a packed bus + a local unpacked array;
 #   5. expand a whole-array `assign A = B;` onto a flattened output-array port into per-element
 #      assigns (csr_unit's `pmpaddr_out = pmpaddr`);
@@ -64,8 +65,8 @@ def fix_return(lines):
 
 
 def move_import(s):
-    return re.sub(r"module\s+(\w+)\s*\n\s*import\s+([\w:]+::\*)\s*;\s*\n\s*\(",
-                  r"import \2;\nmodule \1\n(", s)
+    return re.sub(r"module\s+(\w+)\s*\n\s*import\s+([\w:]+::\*)\s*;\s*\n\s*(#\s*)?\(",
+                  r"import \2;\nmodule \1\n\3(", s)
 
 
 def inject_after_ports(s, text):
@@ -114,7 +115,9 @@ def rewire_array_instances(s, flat_ports):
               for m in re.finditer(r"^\s*logic\s+\[(\d+):0\]\s+(\w+)\s*\[(\d+)\]\s*;", s, re.M)}
     used = set()
     for mod, ports in flat_ports.items():
-        for inst in re.finditer(rf"\b{mod}\s+(\w+)\s*\((.*?)\);", s, re.S):
+        # optional `#( .P(v), ... )` parameter override between the module and instance names
+        params = r"(?:#\s*\((?:[^()]|\([^()]*\))*\)\s*)?"
+        for inst in re.finditer(rf"\b{mod}\s+{params}(\w+)\s*\((.*?)\);", s, re.S):
             body = inst.group(2)
             new = body
             for port in ports:

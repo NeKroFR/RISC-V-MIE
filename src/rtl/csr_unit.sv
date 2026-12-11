@@ -1,6 +1,17 @@
 module csr_unit
     import mie_pkg::*;
-(
+#(
+    // v2 config: a feature built without keeps its registers at their reset values (so
+    // synthesis drops them) and reads 0; its CSR addresses trap upstream (is_known_csr).
+    parameter int PMP_ENTRIES = 4,
+    parameter bit ENABLE_PAC  = 1'b1,
+    parameter bit ENABLE_KTRR = 1'b1,
+    parameter bit ENABLE_MTE  = 1'b1,
+    parameter bit ENABLE_EMTE = 1'b1,
+    parameter bit ENABLE_APRR = 1'b1,
+    parameter bit ENABLE_SPRR = 1'b1,
+    parameter bit ENABLE_GXF  = 1'b1
+) (
     input  logic        clk,
     input  logic        reset,
     input  logic        stall,      // pipeline frozen (PAC/AUT or RV32M); trap state must not move
@@ -82,12 +93,12 @@ module csr_unit
 
     // APRR (Phase 3): b[11:0] = 4 entries x {X,W,R} at [3i+2:3i], b31 LOCK
     logic [31:0] aprr;          // 0x7CF
-    assign aprr_out = aprr;
+    assign aprr_out = ENABLE_APRR ? aprr : 32'h0000_0FFF;   // without APRR: all-pass
 
     // SPRR (Phase 4): b[23:0] = 8-entry {X,W,R} LUT at [3c+2:3c], b30 LOCK, b31 EN
     logic [31:0] sprr;          // 0x7D0
-    assign sprr_out = sprr;
     localparam [31:0] SPRR_RESET = {8'b0, 24'b111_110_101_100_011_010_001_000}; // identity LUT, LOCK=0, EN=0
+    assign sprr_out = ENABLE_SPRR ? sprr : SPRR_RESET;       // without SPRR: off
 
     // GXF (Phase 5): G is internal state (not a bare CSR -- mirrored read-only as
     // gxf_ctrl bit 0). mstatus[13] (was MPG) is retired by Phase 6 -- guarded
@@ -104,9 +115,15 @@ module csr_unit
     logic [31:0] gxf_epc;    // 0x7D5: guarded exception PC (HW-written, guarded-writable for skip)
     logic [31:0] gxf_cause;  // 0x7D6: guarded exception cause (HW-written, SW read-only)
     logic [31:0] gxf_tval;   // 0x7D7: guarded exception value (HW-written, SW read-only)
-    assign gxf_g_out       = G;
-    assign gxf_gt_out      = GT;
-    assign gxf_protect_out = gxf_protect;
+    // Everything below reads G/GT/PROTECT through these, so without GXF they are constant 0
+    // and the guarded-trap logic folds away.
+    logic G_on, GT_on, protect_on;
+    assign G_on       = ENABLE_GXF & G;
+    assign GT_on      = ENABLE_GXF & GT;
+    assign protect_on = ENABLE_GXF & gxf_protect;
+    assign gxf_g_out       = G_on;
+    assign gxf_gt_out      = GT_on;
+    assign gxf_protect_out = protect_on;
 
     // MTE (Memory Tagging, Phase 1)
     logic [31:0] mte_ctrl;      // 0x7CB: b0 EN, b1 SYNC, b2 STRICT, b3 STG_EN
@@ -114,14 +131,16 @@ module csr_unit
     logic [1:0]  mte_status;    // 0x7CD: b0 sticky fault, b1 was-store (HW-set, SW clear-only)
     logic [31:0] mte_fault_addr; // 0x7CE: first async-faulting stripped addr
 
-    assign pmpcfg0_out = pmpcfg0;
+    assign pmpcfg0_out = (PMP_ENTRIES > 0) ? pmpcfg0 : 32'b0;   // no PMP: every entry OFF
     assign pmpaddr_out = pmpaddr;
-    assign pac_ia_key_out = {pac_ia_key[3], pac_ia_key[2], pac_ia_key[1], pac_ia_key[0]};
-    assign pac_da_key_out = {pac_da_key[3], pac_da_key[2], pac_da_key[1], pac_da_key[0]};
+    assign pac_ia_key_out = ENABLE_PAC ? {pac_ia_key[3], pac_ia_key[2], pac_ia_key[1], pac_ia_key[0]} : 128'b0;
+    assign pac_da_key_out = ENABLE_PAC ? {pac_da_key[3], pac_da_key[2], pac_da_key[1], pac_da_key[0]} : 128'b0;
     assign ktrr_base_out  = ktrr_base;
     assign ktrr_limit_out = ktrr_limit;
-    assign ktrr_locked_out = ktrr_locked;
-    assign mte_ctrl_out   = mte_ctrl;
+    assign ktrr_locked_out = ENABLE_KTRR & ktrr_locked;   // never locked: the range check folds away
+    // mte_ctrl is WARL to the bits the build has: none without MTE, no SYNC/STRICT without EMTE.
+    localparam [31:0] MTE_CTRL_MASK = !ENABLE_MTE ? 32'b0 : (ENABLE_EMTE ? 32'hFFFF_FFFF : ~32'h6);
+    assign mte_ctrl_out   = mte_ctrl & MTE_CTRL_MASK;
     assign mte_seed_out   = mte_seed;
     // mte_seed_we pulses with the mte_seed write (see en_mte_seed below for the exc_valid-last form).
 
@@ -136,35 +155,35 @@ module csr_unit
             12'h341: csr_rdata = mepc;
             12'h342: csr_rdata = mcause;
             12'h343: csr_rdata = mtval;
-            12'h3A0: csr_rdata = pmpcfg0;
+            12'h3A0: csr_rdata = pmpcfg0_out;
             12'h3B0: csr_rdata = pmpaddr[0];
             12'h3B1: csr_rdata = pmpaddr[1];
             12'h3B2: csr_rdata = pmpaddr[2];
             12'h3B3: csr_rdata = pmpaddr[3];
-            12'h7C0: csr_rdata = pac_ia_key[0];
-            12'h7C1: csr_rdata = pac_ia_key[1];
-            12'h7C2: csr_rdata = pac_ia_key[2];
-            12'h7C3: csr_rdata = pac_ia_key[3];
-            12'h7C4: csr_rdata = pac_da_key[0];
-            12'h7C5: csr_rdata = pac_da_key[1];
-            12'h7C6: csr_rdata = pac_da_key[2];
-            12'h7C7: csr_rdata = pac_da_key[3];
-            12'h7C8: csr_rdata = ktrr_base;
-            12'h7C9: csr_rdata = ktrr_limit;
-            12'h7CA: csr_rdata = {31'b0, ktrr_locked};
-            CSR_APRR:           csr_rdata = aprr;
-            CSR_SPRR:           csr_rdata = sprr;
-            CSR_MTE_CTRL:       csr_rdata = mte_ctrl;
-            CSR_MTE_SEED:       csr_rdata = mte_seed;
-            CSR_MTE_STATUS:     csr_rdata = {30'b0, mte_status};
-            CSR_MTE_FAULT_ADDR: csr_rdata = mte_fault_addr;
-            CSR_GXF_VEC:  csr_rdata = gxf_vec;
-            CSR_GXF_RET:  csr_rdata = gxf_ret;
-            CSR_GXF_CTRL: csr_rdata = {28'b0, GT, gxf_trap_in_guard, gxf_protect, G};
-            CSR_GXF_TVEC:  csr_rdata = gxf_tvec;
-            CSR_GXF_EPC:   csr_rdata = gxf_epc;
-            CSR_GXF_CAUSE: csr_rdata = gxf_cause;
-            CSR_GXF_TVAL:  csr_rdata = gxf_tval;
+            12'h7C0: csr_rdata = ENABLE_PAC ? pac_ia_key[0] : 32'b0;
+            12'h7C1: csr_rdata = ENABLE_PAC ? pac_ia_key[1] : 32'b0;
+            12'h7C2: csr_rdata = ENABLE_PAC ? pac_ia_key[2] : 32'b0;
+            12'h7C3: csr_rdata = ENABLE_PAC ? pac_ia_key[3] : 32'b0;
+            12'h7C4: csr_rdata = ENABLE_PAC ? pac_da_key[0] : 32'b0;
+            12'h7C5: csr_rdata = ENABLE_PAC ? pac_da_key[1] : 32'b0;
+            12'h7C6: csr_rdata = ENABLE_PAC ? pac_da_key[2] : 32'b0;
+            12'h7C7: csr_rdata = ENABLE_PAC ? pac_da_key[3] : 32'b0;
+            12'h7C8: csr_rdata = ENABLE_KTRR ? ktrr_base : 32'b0;
+            12'h7C9: csr_rdata = ENABLE_KTRR ? ktrr_limit : 32'b0;
+            12'h7CA: csr_rdata = {31'b0, ktrr_locked_out};
+            CSR_APRR:           csr_rdata = ENABLE_APRR ? aprr : 32'b0;
+            CSR_SPRR:           csr_rdata = ENABLE_SPRR ? sprr : 32'b0;
+            CSR_MTE_CTRL:       csr_rdata = mte_ctrl_out;
+            CSR_MTE_SEED:       csr_rdata = ENABLE_MTE ? mte_seed : 32'b0;
+            CSR_MTE_STATUS:     csr_rdata = ENABLE_MTE ? {30'b0, mte_status} : 32'b0;
+            CSR_MTE_FAULT_ADDR: csr_rdata = ENABLE_MTE ? mte_fault_addr : 32'b0;
+            CSR_GXF_VEC:  csr_rdata = ENABLE_GXF ? gxf_vec : 32'b0;
+            CSR_GXF_RET:  csr_rdata = ENABLE_GXF ? gxf_ret : 32'b0;
+            CSR_GXF_CTRL: csr_rdata = {28'b0, GT_on, gxf_trap_in_guard, protect_on, G_on};
+            CSR_GXF_TVEC:  csr_rdata = ENABLE_GXF ? gxf_tvec : 32'b0;
+            CSR_GXF_EPC:   csr_rdata = ENABLE_GXF ? gxf_epc : 32'b0;
+            CSR_GXF_CAUSE: csr_rdata = ENABLE_GXF ? gxf_cause : 32'b0;
+            CSR_GXF_TVAL:  csr_rdata = ENABLE_GXF ? gxf_tval : 32'b0;
             default: csr_rdata = 32'b0;
         endcase
     end
@@ -198,15 +217,15 @@ module csr_unit
     // early, and exc_valid is applied last.
     // ---------------------------------------------------------------------------------------
     logic g_trap, g_double;
-    assign g_trap   = G & ~GT;   // guarded exception: self-handle at gxf_tvec
-    assign g_double = G & GT;    // nested guarded fault: terminal, to the kernel
+    assign g_trap   = G_on & ~GT_on;   // guarded exception: self-handle at gxf_tvec
+    assign g_double = G_on & GT_on;    // nested guarded fault: terminal, to the kernel
 
     // Steps 2..7 of the chain above, one-hot (exception excluded later, by exc_valid).
     logic s_mret, s_genter, s_gexit, s_gret, s_tag, s_csr;
     assign s_mret   = is_mret;
     assign s_genter = ~is_mret & is_genter;
-    assign s_gexit  = ~is_mret & ~is_genter & is_gexit & G;
-    assign s_gret   = ~is_mret & ~is_genter & ~(is_gexit & G) & is_gret & GT;
+    assign s_gexit  = ~is_mret & ~is_genter & is_gexit & G_on;
+    assign s_gret   = ~is_mret & ~is_genter & ~(is_gexit & G_on) & is_gret & GT_on;
     assign s_tag    = ~ret_taken & tag_async_set;   // ret_taken = OR of steps 2..5
     assign s_csr    = ~ret_taken & ~tag_async_set & csr_req;
 
@@ -248,9 +267,9 @@ module csr_unit
     assign mte_seed_we    = (csr_req & ~ret_taken & (csr_addr == CSR_MTE_SEED)) & ~exc_valid;
     // Frozen once gxf_protect is set: not even guarded code can move the call gate or the
     // guarded trap vector after commit.
-    assign en_gxf_vec     = (csr_go & (csr_addr == CSR_GXF_VEC)  & ~gxf_protect) & ~exc_valid;
-    assign en_gxf_tvec    = (csr_go & (csr_addr == CSR_GXF_TVEC) & ~gxf_protect) & ~exc_valid;
-    assign en_gxf_protect = (csr_go & (csr_addr == CSR_GXF_CTRL) & ~gxf_protect) & ~exc_valid; // write-once
+    assign en_gxf_vec     = (csr_go & (csr_addr == CSR_GXF_VEC)  & ~protect_on) & ~exc_valid;
+    assign en_gxf_tvec    = (csr_go & (csr_addr == CSR_GXF_TVEC) & ~protect_on) & ~exc_valid;
+    assign en_gxf_protect = (csr_go & (csr_addr == CSR_GXF_CTRL) & ~protect_on) & ~exc_valid; // write-once
 
     // APRR: free until locked (b31, sticky). Once locked the mask can only tighten (AND):
     // dropped permissions never come back.
@@ -302,12 +321,12 @@ module csr_unit
     // GT: set by a guarded exception, cleared by a nested one, by gexit and by gret (which
     // resumes the faulted guarded code at gxf_epc; G stays 1).
     logic en_GT, nx_GT;
-    assign en_GT = exc_valid ? (go & G) : (go & (s_gexit | s_gret));
-    assign nx_GT = exc_valid & ~GT;
+    assign en_GT = exc_valid ? (go & G_on) : (go & (s_gexit | s_gret));
+    assign nx_GT = exc_valid & ~GT_on;
 
     // gxf_trap_in_guard: sticky on any trap taken while G=1, software-clearable.
     logic en_gtig, nx_gtig;
-    assign en_gtig = exc_valid ? (go & G) : (csr_go & (csr_addr == CSR_GXF_CTRL));
+    assign en_gtig = exc_valid ? (go & G_on) : (csr_go & (csr_addr == CSR_GXF_CTRL));
     assign nx_gtig = exc_valid | csr_new_val[2];
 
     // Guarded exception record. gxf_epc is guarded-writable: the guarded handler adjusts it
@@ -418,16 +437,16 @@ module csr_unit
 
     // Exception vector: guarded exception -> guarded handler (Phase 6); normal exception or
     // nested-guarded (double) fault -> mtvec.
-    assign exc_pc    = (G && !GT) ? gxf_tvec : mtvec;
-    assign ret_taken = is_mret || is_genter || (is_gexit & G) || (is_gret & GT);
+    assign exc_pc    = (G_on && !GT_on) ? gxf_tvec : mtvec;
+    assign ret_taken = is_mret || is_genter || (is_gexit & G_on) || (is_gret & GT_on);
     always_comb begin
         if (is_mret)
             ret_pc = mepc;
         else if (is_genter)
             ret_pc = gxf_vec;
-        else if (is_gexit & G)
+        else if (is_gexit & G_on)
             ret_pc = {gxf_ret[31:2], 2'b00};
-        else if (is_gret & GT)
+        else if (is_gret & GT_on)
             ret_pc = gxf_epc;                      // Phase 6: resume faulted guarded code
         else
             ret_pc = 32'b0;
@@ -447,18 +466,18 @@ module csr_unit
     assert property (@(posedge clk) disable iff (reset)
         $past(sprr[30]) |-> (sprr == $past(sprr)));                     // whole register frozen
     assert property (@(posedge clk) disable iff (reset)
-        $past(gxf_protect) |-> (gxf_vec == $past(gxf_vec)));            // call gate frozen
+        $past(protect_on) |-> (gxf_vec == $past(gxf_vec)));            // call gate frozen
     assert property (@(posedge clk) disable iff (reset)
-        $past(gxf_protect) |-> gxf_protect);                            // PROTECT sticky
+        $past(protect_on) |-> protect_on);                            // PROTECT sticky
 
     // Phase 6: G rises ONLY on genter (which always lands at the frozen gxf_vec). The
     // MRET-restores-G path is gone, so plain M-mode can never choose the PC at which G
     // becomes 1 (closes audit A1).
     assert property (@(posedge clk) disable iff (reset)
-        $rose(G) |-> $past(is_genter));
+        $rose(G_on) |-> $past(is_genter));
     // G falls on gexit, an MRET executed by guarded code, or a nested-guarded (double) fault.
     assert property (@(posedge clk) disable iff (reset)
-        $fell(G) |-> ($past(is_gexit) || $past(is_mret) || $past(exc_valid)));
+        $fell(G_on) |-> ($past(is_gexit) || $past(is_mret) || $past(exc_valid)));
 
     // B1: a PAC/AUT or RV32M stall must not move any architectural trap state -- the frozen
     // instruction has not retired, so committing a trap mid-stall corrupts saved state.
@@ -468,23 +487,23 @@ module csr_unit
                        && mstatus   == $past(mstatus)
                        && mepc      == $past(mepc)
                        && mcause    == $past(mcause)
-                       && G         == $past(G)
-                       && GT        == $past(GT)
+                       && G_on         == $past(G_on)
+                       && GT_on        == $past(GT_on)
                        && gxf_epc   == $past(gxf_epc)
                        && gxf_cause == $past(gxf_cause)
                        && gxf_tval  == $past(gxf_tval)));
 
     // SVA (Phase 6): guarded exceptions self-handle and never disturb kernel trap state.
     assert property (@(posedge clk) disable iff (reset)
-        (exc_valid & G & ~GT & ~stall) |=> (G && GT && (pc_current == $past(gxf_tvec))
+        (exc_valid & G_on & ~GT_on & ~stall) |=> (G_on && GT_on && (pc_current == $past(gxf_tvec))
             && $stable(mepc) && $stable(mcause) && $stable(mstatus)));
     // gret resumes the faulted guarded code at gxf_epc, still guarded, ending the GT context.
     assert property (@(posedge clk) disable iff (reset)
-        (is_gret & GT & ~stall) |=> (G && !GT && (pc_current == $past(gxf_epc))));
+        (is_gret & GT_on & ~stall) |=> (G_on && !GT_on && (pc_current == $past(gxf_epc))));
     // A nested guarded fault is terminal: drops out of guard with the double-fault cause.
     assert property (@(posedge clk) disable iff (reset)
-        (exc_valid & G & GT & ~stall) |=> (!G && !GT && (mcause == {27'b0, CAUSE_GXF_DOUBLE})));
+        (exc_valid & G_on & GT_on & ~stall) |=> (!G_on && !GT_on && (mcause == {27'b0, CAUSE_GXF_DOUBLE})));
     // The guarded trap vector is frozen once PROTECT is set (like gxf_vec).
     assert property (@(posedge clk) disable iff (reset)
-        $past(gxf_protect) |-> (gxf_tvec == $past(gxf_tvec)));
+        $past(protect_on) |-> (gxf_tvec == $past(gxf_tvec)));
 endmodule

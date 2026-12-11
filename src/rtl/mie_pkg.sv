@@ -50,13 +50,22 @@ package mie_pkg;
     // reading 0 / swallowing the write, so absent optional CSRs (counters, triggers) can't
     // masquerade as present. Includes the mandatory M-mode CSRs whose value is fixed 0 here
     // (misa, mie, mip, m*id) -- those must read 0, not trap. Mirror the csr_unit read mux.
-    function automatic logic is_known_csr(input logic [11:0] addr);
+    // A feature built without (v2 config parameters) has no CSRs: they trap like any other
+    // unknown address, so software can't mistake the feature for present.
+    function automatic logic is_known_csr(input logic [11:0] addr, input int pmp_n,
+                                          input logic pac, input logic ktrr, input logic mte,
+                                          input logic aprr, input logic sprr, input logic gxf);
         return (addr == 12'h300) || (addr == 12'h301)      // mstatus, misa
              || (addr == 12'h304) || (addr == 12'h305)      // mie, mtvec
              || (addr >= 12'h340 && addr <= 12'h344)         // mscratch, mepc, mcause, mtval, mip
-             || (addr == 12'h3A0)                            // pmpcfg0
-             || (addr >= 12'h3B0 && addr <= 12'h3B3)         // pmpaddr0-3
-             || (addr >= 12'h7C0 && addr <= 12'h7D7)         // PAC/KTRR/MTE/APRR/SPRR/GXF block
+             || (pmp_n > 0 && addr == 12'h3A0)               // pmpcfg0
+             || (addr >= 12'h3B0 && addr < 12'(12'h3B0 + pmp_n)) // pmpaddr0..pmp_n-1
+             || (pac  && addr >= 12'h7C0 && addr <= 12'h7C7) // PAC keys
+             || (ktrr && addr >= 12'h7C8 && addr <= 12'h7CA) // KTRR base/limit/lock
+             || (mte  && addr >= CSR_MTE_CTRL && addr <= CSR_MTE_FAULT_ADDR)
+             || (aprr && addr == CSR_APRR)
+             || (sprr && addr == CSR_SPRR)
+             || (gxf  && addr >= CSR_GXF_VEC && addr <= CSR_GXF_TVAL)
              || (addr >= 12'hF11 && addr <= 12'hF14);        // mvendorid, marchid, mimpid, mhartid
     endfunction
 
