@@ -164,14 +164,17 @@ module csr_unit
     // only with the matching mcounteren bit (0 at reset), checked in riscv_cpu. A CSR write
     // lands after the increment, as if the instruction had otherwise completed: it replaces
     // the half it names and the other half keeps counting (carry included).
+    // Neither counts while G = 1 (guarded code, its guarded traps, and the gexit): otherwise
+    // the kernel could read how many instructions and cycles a guarded call took, and so its
+    // secret-dependent control flow. genter itself counts (it runs at G = 0).
     // to a counter half wins over that cycle's increment. Without Zicntr, all constant 0.
     logic [63:0] mcycle, minstret;
     logic [2:0]  mcounteren;
     logic        retire;
     assign retire = ~stall & ~exc_valid;
     logic [63:0] mcycle_inc, minstret_inc;
-    assign mcycle_inc   = mcycle + 64'd1;
-    assign minstret_inc = minstret + {63'b0, retire};
+    assign mcycle_inc   = mcycle + {63'b0, ~G_on};
+    assign minstret_inc = minstret + {63'b0, retire & ~G_on};
     assign mcounteren_out = ENABLE_ZICNTR ? mcounteren : 3'b0;
 
     // misa (read-only; writes are ignored, which WARL allows): MXL = 1 (RV32), I and U always,
@@ -253,7 +256,7 @@ module csr_unit
     //   6. async MTE fault latch   7. software CSR write (csr_req)
     // B1: no architectural trap/CSR state may move while the pipeline is stalled (PAC/AUT or
     // RV32M): the frozen instruction has not retired, so a fault coincident with a stall
-    // waits for the stall to clear.
+    // waits for the stall to clear. (mcycle is the one exception: it counts clocks.)
     // A software write (step 7) never commits alongside a trap or a redirect, yet the late
     // trap_taken stays out of every CSR register's write path (perf C1): ~ret_taken is
     // early, and exc_valid is applied last.

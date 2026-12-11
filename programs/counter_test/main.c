@@ -5,6 +5,9 @@
 #ifndef CFG_M
 #define CFG_M 1
 #endif
+#ifndef CFG_GXF
+#define CFG_GXF 1
+#endif
 
 #define UART_ADDR     (*(volatile uint32_t *)0x40000000)
 #define TRAP_MCAUSE   (*(volatile uint32_t *)0x80000100)   // written by start.s's handler
@@ -70,6 +73,29 @@ void drop_to_umode(void (*fn)(void)) {
         : "t0", "memory");
 }
 
+#if CFG_GXF
+// Guarded routines of different lengths, entered by genter (PC <- gxf_vec), left by gexit.
+void __attribute__((naked)) guarded_short(void) {
+    __asm__ volatile(".insn r 0x5B, 0, 1, x0, x0, x0");
+}
+void __attribute__((naked)) guarded_long(void) {
+    __asm__ volatile("nop\nnop\nnop\nnop\nnop\nnop\nnop\nnop\n"
+                     ".insn r 0x5B, 0, 1, x0, x0, x0");
+}
+
+// minstret and mcycle deltas across one genter ... gexit call into fn.
+static void guarded_call(void (*fn)(void), uint32_t *d_ir, uint32_t *d_cy) {
+    uint32_t i0, i1, c0, c1;
+    __asm__ volatile("csrw 0x7D1, %0" :: "r"((uint32_t)fn));   // gxf_vec
+    __asm__ volatile("csrr %0, minstret\ncsrr %2, mcycle\n"
+                     ".insn r 0x5B, 0, 0, x0, x0, x0\n"     // genter
+                     "csrr %1, minstret\ncsrr %3, mcycle\n"
+                     : "=&r"(i0), "=&r"(i1), "=&r"(c0), "=&r"(c1) :: "memory");
+    *d_ir = i1 - i0;
+    *d_cy = c1 - c0;
+}
+#endif
+
 static uint32_t u_probe(void (*fn)(void)) {
     TRAP_MCAUSE = NO_TRAP;
     drop_to_umode(fn);
@@ -132,6 +158,20 @@ int main(void) {
     check("minstreth before the carry", a, 0);
     check("minstreth after the carry", b, 1);
     check("minstret after the carry", c, 1);
+
+#if CFG_GXF
+    // Guarded code is invisible to the counters: the deltas around a guarded call are the
+    // same whatever it runs (csrr, genter and csrr each count; nothing at G = 1 does).
+    {
+        uint32_t ir_s, cy_s, ir_l, cy_l;
+        guarded_call(guarded_short, &ir_s, &cy_s);
+        guarded_call(guarded_long, &ir_l, &cy_l);
+        check("minstret across a short guarded call", ir_s, 3);
+        check("minstret across a long guarded call", ir_l, 3);
+        check("mcycle across a short guarded call", cy_s, 3);
+        check("mcycle across a long guarded call", cy_l, 3);
+    }
+#endif
 
     // mcounteren: WARL to CY/TM/IR, 0 at reset, gates U-mode access.
     __asm__ volatile("csrr %0, mcounteren" : "=r"(a));

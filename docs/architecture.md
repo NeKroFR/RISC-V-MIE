@@ -187,8 +187,8 @@ set by hardware, grey reads 0.
 | `0x341` | mepc | trapping PC |
 | `0x342` | mcause | trap cause |
 | `0x343` | mtval | trap value |
-| `0xB00`, `0xB80` | mcycle, mcycleh | clock count, 64 bits (stalls included) |
-| `0xB02`, `0xB82` | minstret, minstreth | completed instructions, 64 bits (a trapped one doesn't count) |
+| `0xB00`, `0xB80` | mcycle, mcycleh | clock count, 64 bits (stalls included; not while `G` = 1) |
+| `0xB02`, `0xB82` | minstret, minstreth | completed instructions, 64 bits (a trapped one doesn't count; nor guarded ones) |
 | `0xC00`-`0xC02`, `0xC80`-`0xC82` | cycle, time, instret (+h) | read-only copies for U-mode; `time` is the cycle count (no timer yet) |
 | `0x3A0` | pmpcfg0 | PMP config, entries 0-3 ([PMP](#pmp)) |
 | `0x3B0`-`0x3B3` | pmpaddr0-3 | PMP addresses |
@@ -456,12 +456,19 @@ the kernel with cause 27 and `G=0`, and there is no way back into the guarded co
 
 `G` only rises through `genter`, and `genter` always lands on the frozen `gxf_vec`. That is
 why MRET clears `G` and never sets it: the kernel can't pick where guarded code resumes.
+
+The counters (`mcycle`, `minstret`) stop while `G` = 1, so reading them around a guarded call
+gives the same delta whatever the guarded code did; otherwise the kernel could count its
+instructions and see secret-dependent branches. `counter_test` checks this with two guarded
+routines of different lengths. A clock outside the core (the CLINT's `mtime`, v2 phase 2)
+still measures a call's wall time, as on any platform: guarded code that handles secrets
+must not branch on them.
 `gxf_resume_test` runs that attack and checks it fails.
 
 ## Multi-cycle units
 
 PAC and RV32M stall the core while they run. The PC, register writes, stores, CSR writes and
-trap entry are all held:
+trap entry are all held (only `mcycle` keeps counting, since it counts clocks):
 
 ```
 stall = (is_pac & ~qarma_valid) | (is_muldiv & ~muldiv_valid)
