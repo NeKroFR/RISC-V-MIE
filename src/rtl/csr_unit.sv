@@ -17,7 +17,8 @@ module csr_unit
     parameter bit ENABLE_ZICNTR = 1'b1,
     parameter bit ENABLE_IRQ    = 1'b1,
     parameter bit ENABLE_A      = 1'b1,
-    parameter bit ENABLE_C      = 1'b1
+    parameter bit ENABLE_C      = 1'b1,
+    parameter bit ENABLE_B      = 1'b1    // Zba, Zbb and Zbs all built in (misa.B)
 ) (
     input  logic        clk,
     input  logic        reset,
@@ -246,11 +247,12 @@ module csr_unit
     assign mcounteren_out = ENABLE_ZICNTR ? mcounteren : 3'b0;
 
     // misa (read-only; writes are ignored, which WARL allows): MXL = 1 (RV32), I and U always,
-    // M and A when built in, X (non-standard extensions) when any MIE feature is: each adds custom
+    // M, A, B (all of Zba/Zbb/Zbs) and C when built in, X (non-standard extensions) when any MIE feature is: each adds custom
     // opcodes or custom CSRs (KTRR, APRR, SPRR only CSRs).
     localparam logic [31:0] MISA = (32'd1 << 30) | (32'd1 << 8) | (32'd1 << 20)
                                  | (ENABLE_M ? (32'd1 << 12) : 32'd0)
                                  | (ENABLE_A ? (32'd1 << 0) : 32'd0)
+                                 | (ENABLE_B ? (32'd1 << 1) : 32'd0)
                                  | (ENABLE_C ? (32'd1 << 2) : 32'd0)
                                  | ((ENABLE_PAC || ENABLE_KTRR || ENABLE_MTE || ENABLE_APRR
                                      || ENABLE_SPRR || ENABLE_GXF) ? (32'd1 << 23) : 32'd0);

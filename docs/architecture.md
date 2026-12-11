@@ -56,7 +56,7 @@ and ignore writes); a `pmpcfgN`, `pmpaddrN` or `aprrN` CSR with no entry behind 
 unknown. With no entries, U-mode is unrestricted. Without EMTE, `mte_ctrl` SYNC and
 STRICT read 0 and tag 0xF is an ordinary tag. Without GXF, the IMEM seal (stores to code after
 PROTECT, cause 24) goes too, since it belongs to GXF. `misa` (read-only) shows RV32, I, U, M,
-A and C when built in, and X when any MIE feature is (each adds custom opcodes or CSRs). A broken combination (EMTE without MTE,
+A and C when built in, B when Zba, Zbb and Zbs all are, and X when any MIE feature is (each adds custom opcodes or CSRs). A broken combination (EMTE without MTE,
 APRR/SPRR without PMP entries) stops elaboration with an error.
 
 ## Datapath
@@ -223,7 +223,7 @@ set by hardware, grey reads 0.
 | Address | Name | What |
 |---------|------|------|
 | `0x300` | mstatus | MIE, MPIE, MPP, MPRV (below) |
-| `0x301` | misa | read-only: RV32, I, U, and M, A, C if built in, X if any MIE feature is |
+| `0x301` | misa | read-only: RV32, I, U, and M, A, C if built in, B if Zba+Zbb+Zbs are, X if any MIE feature is |
 | `0x305` | mtvec | trap vector (reset `0x100`); MODE `01` (vectored) with `ENABLE_IRQ`, else direct only |
 | `0x304` | mie | interrupt enables MSIE (b3), MTIE (b7), MEIE (b11); reset 0; reads 0 without `ENABLE_IRQ` |
 | `0x306` | mcounteren | which counters U-mode may read: CY, TM, IR (reset 0: none) |

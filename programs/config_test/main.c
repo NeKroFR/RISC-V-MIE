@@ -195,10 +195,12 @@ int main(void) {
     PROBE("  mret rs1=t0",        0, ".word 0x30228073");
     PROBE("  funct12=0x7FF",      0, ".word 0x7FF00073");
 
-    // misa describes the build: MXL = 1, I, U, M, A and C if built in, X if any MIE feature is.
+    // misa describes the build: MXL = 1, I, U, M, A and C if built in, B if all of Zba/Zbb/Zbs
+    // are, X if any MIE feature is.
     {
         uint32_t want = (1u << 30) | (1u << 8) | (1u << 20) | (CFG_M ? 1u << 12 : 0) | (CFG_A ? 1u : 0)
                       | (CFG_C ? 1u << 2 : 0)
+                      | ((CFG_ZBA && CFG_ZBB && CFG_ZBS) ? 1u << 1 : 0)
                       | ((CFG_PAC || CFG_KTRR || CFG_MTE || CFG_APRR || CFG_SPRR || CFG_GXF)
                          ? 1u << 23 : 0);
         uint32_t v, v2;
