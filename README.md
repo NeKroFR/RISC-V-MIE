@@ -12,7 +12,7 @@ Custom RV32IMA core simulated via Verilator. One instruction per cycle; PAC (7 c
 
 | Feature | Details |
 | ------- | ------- |
-| **ISA** | RV32IMA + Zicsr + PAC (custom-0) + MTE (custom-1) + GXF (custom-2); each optional ([build your own core](#build-your-own-core)) |
+| **ISA** | RV32IMA + Zicsr + Zba/Zbb/Zbs + PAC (custom-0) + MTE (custom-1) + GXF (custom-2); each optional ([build your own core](#build-your-own-core)) |
 | **Privilege** | M-mode + U-mode (trap entry/MRET, privilege enforcement) + orthogonal guarded (`G`) flag |
 | **PMP** | 4 entries by default, up to 16 — TOR, NA4, NAPOT modes; lock bit; U-mode enforcement; APRR mask + SPRR remap overlay |
 | **CSRs** | mstatus, misa, mie, mip, mtvec, mcounteren, mcountinhibit, mcycle(h), minstret(h), cycle/time/instret(h), mepc, mcause, mtval, mscratch, pmpcfg0–3, pmpaddr0–15, pac_ia_key0–3, pac_da_key0–3, ktrr_base, ktrr_limit, ktrr_lock, mte_ctrl, mte_seed, mte_status, mte_fault_addr, aprr, aprr1–3, sprr, gxf_vec, gxf_ret, gxf_ctrl, gxf_tvec, gxf_epc, gxf_cause, gxf_tval |
@@ -55,14 +55,17 @@ CSRs trap as illegal instructions, and `misa` reports what is there.
 | `ENABLE_ZICNTR` | 1 | cycle/time/instret counters (U-mode access via `mcounteren`) |
 | `ENABLE_IRQ` | 1 | machine interrupts (`mie`/`mip`, WFI) and the CLINT timer; the UART RX is the external interrupt |
 | `ENABLE_A` | 1 | atomics: LR/SC and the AMOs (word forms, one cycle each) |
+| `ENABLE_ZBA` | 1 | `sh1add`/`sh2add`/`sh3add` |
+| `ENABLE_ZBB` | 1 | basic bit manipulation: `andn`/`orn`/`xnor`, `clz`/`ctz`/`cpop`, `min`/`max`(`u`), sign/zero extends, rotates, `orc.b`, `rev8` |
+| `ENABLE_ZBS` | 1 | single-bit `bset`/`bclr`/`binv`/`bext` and their immediate forms |
 
 Ready-made profiles live in `configs/`. Size and depth from `make synth-top CONFIG=...` (2-input
 gates and flops, the MTE tag RAM counted as flops; relative numbers, not a real library):
 
 | Profile | Contents | Cells | Logic levels |
 | ------- | -------- | ----: | -----------: |
-| `full` | everything | 107,246 | 40 |
-| `max` | everything, 16 PMP entries | 121,717 | 42 |
+| `full` | everything | 110,463 | 40 |
+| `max` | everything, 16 PMP entries | 124,587 | 42 |
 | `mcu` | RV32IM + Zifencei + Zicntr + interrupts, 4 PMP entries, KTRR | 43,046 | 39 |
 | `rv32im` | RV32IM | 36,778 | 37 |
 | `minimal` | RV32I + Zicsr, M/U modes | 15,830 | 36 |

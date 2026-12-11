@@ -6,7 +6,10 @@ module controller #(
     parameter bit ENABLE_GXF = 1'b1,
     parameter bit ENABLE_IRQ  = 1'b1,
     parameter bit ENABLE_ZIFENCEI = 1'b1,
-    parameter bit ENABLE_A    = 1'b1
+    parameter bit ENABLE_A    = 1'b1,
+    parameter bit ENABLE_ZBA  = 1'b1,
+    parameter bit ENABLE_ZBB  = 1'b1,
+    parameter bit ENABLE_ZBS  = 1'b1
 ) (
     input logic [6:0] opcode,
     input logic [2:0] funct3,
@@ -39,6 +42,39 @@ module controller #(
     input  logic [1:0] priv_mode   // 11=M, 00=U
 );
     logic [1:0] alu_op;
+
+    // Zba/Zbb/Zbs: the legal encodings, per sub-extension (rs2 = funct12[4:0]). OP and OP-IMM;
+    // the result comes from bitmanip_unit (result_src 1011).
+    logic [4:0] rs2f;
+    logic       b_op, b_imm;
+    assign rs2f = funct12[4:0];
+    always_comb begin
+        b_op = 1'b0;     // OP (0110011)
+        case (funct7)
+            7'b0010000: b_op = ENABLE_ZBA && (funct3 == 3'b010 || funct3 == 3'b100 || funct3 == 3'b110);
+            7'b0100000: b_op = ENABLE_ZBB && (funct3 == 3'b111 || funct3 == 3'b110 || funct3 == 3'b100);
+            7'b0000101: b_op = ENABLE_ZBB && funct3[2];                              // min/max(u)
+            7'b0000100: b_op = ENABLE_ZBB && funct3 == 3'b100 && rs2f == 5'b0;      // zext.h
+            7'b0110000: b_op = ENABLE_ZBB && (funct3 == 3'b001 || funct3 == 3'b101); // rol/ror
+            7'b0100100: b_op = ENABLE_ZBS && (funct3 == 3'b001 || funct3 == 3'b101); // bclr/bext
+            7'b0110100, 7'b0010100: b_op = ENABLE_ZBS && funct3 == 3'b001;          // binv/bset
+            default: ;
+        endcase
+        b_imm = 1'b0;    // OP-IMM (0010011), funct3 001 / 101
+        if (funct3 == 3'b001) case (funct7)
+            7'b0110000: b_imm = ENABLE_ZBB && (rs2f == 5'd0 || rs2f == 5'd1 || rs2f == 5'd2
+                                               || rs2f == 5'd4 || rs2f == 5'd5); // clz ctz cpop sext.b/h
+            7'b0100100, 7'b0110100, 7'b0010100: b_imm = ENABLE_ZBS;                  // bclri binvi bseti
+            default: ;
+        endcase
+        else if (funct3 == 3'b101) case (funct7)
+            7'b0110000: b_imm = ENABLE_ZBB;                                          // rori
+            7'b0100100: b_imm = ENABLE_ZBS;                                          // bexti
+            7'b0010100: b_imm = ENABLE_ZBB && rs2f == 5'b00111;                      // orc.b
+            7'b0110100: b_imm = ENABLE_ZBB && rs2f == 5'b11000;                      // rev8
+            default: ;
+        endcase
+    end
 
     always_comb begin
         reg_write = 0;
@@ -79,7 +115,8 @@ module controller #(
                 reg_write = 1;
                 alu_op = 2'b10;
                 // Legal funct7 set (F10): base 0000000, sub/sra 0100000, M-ext 0000001 (with M).
-                case (funct3)
+                if (b_op) result_src = 4'b1011;
+                else case (funct3)
                     3'b000, 3'b101:
                         if (!(funct7 == 7'b0000000 || funct7 == 7'b0100000
                               || (ENABLE_M && funct7 == 7'b0000001)))
@@ -98,7 +135,8 @@ module controller #(
                 alu_src = 1;
                 alu_op = 2'b10;
                 // RV32 shamt is 5 bits: funct7[0] (shamt[5]) set means a 32..63 shift -> illegal (F10).
-                case (funct3)
+                if (b_imm) result_src = 4'b1011;
+                else case (funct3)
                     3'b001: if (funct7 != 7'b0000000) trap_cause = 4'd2;                    // slli
                     3'b101: if (!(funct7 == 7'b0000000 || funct7 == 7'b0100000)) trap_cause = 4'd2; // srli/srai
                     default: ; // other I-type ops carry a 12-bit immediate, no funct7 field

@@ -40,7 +40,7 @@ os.chdir(ROOT)
 YOSYS = shutil.which("yowasp-yosys") or shutil.which("yosys")
 WORK = ".synth_top"
 
-ORDER = ["mie_pkg", "alu", "controller", "csr_unit", "mte_unit", "muldiv_unit", "pmp_unit",
+ORDER = ["mie_pkg", "alu", "bitmanip_unit", "controller", "csr_unit", "mte_unit", "muldiv_unit", "pmp_unit",
          "qarma64", "reg_file", "riscv_cpu"]
 
 # Parameter overrides per variant (the rest keep their defaults: everything on).

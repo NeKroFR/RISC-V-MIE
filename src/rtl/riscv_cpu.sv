@@ -16,7 +16,10 @@ module riscv_cpu
     parameter bit ENABLE_ZIFENCEI = 1'b1,   // FENCE.I (a no-op here: no instruction cache)
     parameter bit ENABLE_ZICNTR   = 1'b1,   // cycle/time/instret counters (+ mcycle, minstret)
     parameter bit ENABLE_IRQ      = 1'b1,   // machine interrupts (mie/mip, the irq pins), WFI
-    parameter bit ENABLE_A        = 1'b1    // atomics: LR/SC (Zalrsc) and AMOs (Zaamo), word only
+    parameter bit ENABLE_A        = 1'b1,   // atomics: LR/SC (Zalrsc) and AMOs (Zaamo), word only
+    parameter bit ENABLE_ZBA      = 1'b1,   // address generation: sh1add/sh2add/sh3add
+    parameter bit ENABLE_ZBB      = 1'b1,   // basic bit manipulation (clz, cpop, min/max, rotates, ...)
+    parameter bit ENABLE_ZBS      = 1'b1    // single-bit ops: bset/bclr/binv/bext (+ immediates)
 ) (
     input logic clk,
     input logic reset,
@@ -177,7 +180,8 @@ module riscv_cpu
 
     controller #(
         .ENABLE_M(ENABLE_M), .ENABLE_PAC(ENABLE_PAC), .ENABLE_MTE(ENABLE_MTE), .ENABLE_GXF(ENABLE_GXF),
-        .ENABLE_ZIFENCEI(ENABLE_ZIFENCEI), .ENABLE_IRQ(ENABLE_IRQ), .ENABLE_A(ENABLE_A)
+        .ENABLE_ZIFENCEI(ENABLE_ZIFENCEI), .ENABLE_IRQ(ENABLE_IRQ), .ENABLE_A(ENABLE_A),
+        .ENABLE_ZBA(ENABLE_ZBA), .ENABLE_ZBB(ENABLE_ZBB), .ENABLE_ZBS(ENABLE_ZBS)
     ) ctrl (
         .opcode(instr[6:0]),
         .funct3(instr[14:12]),
@@ -578,6 +582,14 @@ module riscv_cpu
 
     assign mem_addr = data_addr_eff;
 
+    // Zba/Zbb/Zbs (result_src 1011). Not built when none of them is.
+    logic [31:0] bitmanip_result;
+    if (ENABLE_ZBA || ENABLE_ZBB || ENABLE_ZBS) begin : g_bitmanip
+        bitmanip_unit bitmanip (.a(rd1), .b(src_b), .instr(instr), .result(bitmanip_result));
+    end else begin : g_no_bitmanip
+        assign bitmanip_result = 32'b0;
+    end
+
     // Sub-word load alignment
     always_comb begin
         logic [1:0] addr_lo = mem_addr[1:0];
@@ -714,6 +726,7 @@ module riscv_cpu
             4'b1000: result = ldg_result;         // MTE LDG
             4'b1001: result = muldiv_result;      // RV32M (iterative)
             4'b1010: result = {31'b0, ~sc_ok};    // SC.W: 0 = stored, 1 = failed
+            4'b1011: result = bitmanip_result;    // Zba/Zbb/Zbs
             default: result = 32'b0;
         endcase
     end

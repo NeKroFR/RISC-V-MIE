@@ -23,6 +23,9 @@ nothing commits and the core traps.
 | RV32I | ADD, SUB, AND, OR, XOR, SLL, SRL, SRA, SLT, SLTU + immediate forms, LB/H/W/BU/HU, SB/H/W, BEQ/NE/LT/GE/LTU/GEU, JAL, JALR, LUI, AUIPC, ECALL, EBREAK, FENCE (no-op), MRET |
 | RV32M | MUL, MULH, MULHSU, MULHU (2 cycles), DIV, DIVU, REM, REMU (9 cycles) |
 | RV32A | LR.W, SC.W, AMOSWAP/ADD/XOR/AND/OR/MIN/MAX/MINU/MAXU.W (one cycle; see [Atomics](#atomics)) |
+| Zba | SH1ADD, SH2ADD, SH3ADD |
+| Zbb | ANDN, ORN, XNOR, CLZ, CTZ, CPOP, MIN, MAX, MINU, MAXU, SEXT.B, SEXT.H, ZEXT.H, ROL, ROR, RORI, ORC.B, REV8 |
+| Zbs | BSET, BCLR, BINV, BEXT and the immediate forms BSETI, BCLRI, BINVI, BEXTI |
 | Zicsr | CSRRW, CSRRS, CSRRC, CSRRWI, CSRRSI, CSRRCI |
 | Zifencei | FENCE.I (a no-op: no cache, and a store to IMEM is visible to the next fetch) |
 | Zicntr | RDCYCLE, RDTIME, RDINSTRET (+ high halves) |
@@ -36,7 +39,7 @@ nothing commits and the core traps.
 The optional features are parameters on `Top` (passed to `riscv_cpu`): `ENABLE_M`,
 `ENABLE_PAC`, `ENABLE_KTRR`, `PMP_ENTRIES` (0 to 16, default 4), `ENABLE_MTE`, `ENABLE_EMTE`,
 `ENABLE_APRR`, `ENABLE_SPRR`, `ENABLE_GXF`, `ENABLE_ZIFENCEI`, `ENABLE_ZICNTR`,
-`ENABLE_IRQ`, `ENABLE_A`. All default to on. Profiles are in `configs/`.
+`ENABLE_IRQ`, `ENABLE_A`, `ENABLE_ZBA`, `ENABLE_ZBB`, `ENABLE_ZBS`. All default to on. Profiles are in `configs/`.
 
 ![Configuration](./img/config.svg)
 
@@ -584,6 +587,7 @@ All in `src/rtl/`.
 | `riscv_cpu.sv` | the core: PC, decode wiring, AGU, branches, load/store alignment, KTRR check, fault merge, stall |
 | `controller.sv` | instruction decoder |
 | `alu.sv` | RV32I ALU |
+| `bitmanip_unit.sv` | Zba/Zbb/Zbs (one cycle; log-depth `clz`/`ctz`/`cpop`) |
 | `muldiv_unit.sv` | RV32M multiply/divide |
 | `reg_file.sv` | 32 x 32 registers, 3 read ports (the third for AUT's `rd`) |
 | `csr_unit.sv` | CSRs, trap entry/return, GXF flags |

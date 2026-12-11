@@ -48,20 +48,30 @@ case "${W%%/*}" in .synth*) ;; *) echo "EQUIV_WORK must be under a .synth* scrat
 FAILLOG="${EQUIV_FAIL_LOG:-.equiv-fail.log}"
 rm -rf "$W"; mkdir -p "$W/gold_src"
 [ -n "${KEEP:-}" ] || trap 'rm -rf "$W"' EXIT   # KEEP=1 keeps the work dir
-MODS="mie_pkg alu controller csr_unit mte_unit muldiv_unit pmp_unit qarma64 reg_file riscv_cpu"
-for m in $MODS; do git show "$REF:src/rtl/$m.sv" > "$W/gold_src/$m.sv" || exit 2; done
-python3 scripts/ys_pp.py "$W/gold" $(for m in $MODS; do printf '%s ' "$W/gold_src/$m.sv"; done)
+MODS="mie_pkg alu bitmanip_unit controller csr_unit mte_unit muldiv_unit pmp_unit qarma64 reg_file riscv_cpu"
+# A module a side doesn't have (added after REF, or a GATE copy without it) is left out of that
+# side: an off build doesn't instantiate it, and a missing module that IS used fails `hierarchy`.
+GOLD_MODS=""
+for m in $MODS; do
+    git cat-file -e "$REF:src/rtl/$m.sv" 2>/dev/null || continue
+    git show "$REF:src/rtl/$m.sv" > "$W/gold_src/$m.sv" || exit 2
+    GOLD_MODS="$GOLD_MODS $m"
+done
+python3 scripts/ys_pp.py "$W/gold" $(for m in $GOLD_MODS; do printf '%s ' "$W/gold_src/$m.sv"; done)
 # Modules the refactors don't touch are black-boxed (their huge cones -- the 4096-entry tag RAM,
 # the QARMA rounds -- otherwise make the SAT calls crawl). Clear BBOX (BBOX= scripts/equiv.sh)
 # when one of these modules itself is refactored.
 BBOX="${BBOX-mte_unit qarma64 muldiv_unit reg_file}"
 GATE="${GATE:-src/rtl}"   # override to check a scratch copy
-python3 scripts/ys_pp.py "$W/gate" $(for m in $MODS; do printf "%s " "$GATE/$m.sv"; done)
+GATE_MODS=""
+for m in $MODS; do [ -f "$GATE/$m.sv" ] && GATE_MODS="$GATE_MODS $m"; done
+python3 scripts/ys_pp.py "$W/gate" $(for m in $GATE_MODS; do printf "%s " "$GATE/$m.sv"; done)
 
 echo "== equivalence: working tree vs $REF (riscv_cpu, flattened) =="
 
 prep() {   # $1 = gold|gate
-    printf 'read_verilog -sv %s\n' "$(for m in $MODS; do printf '%s ' "$W/$1/$m.sv"; done)"
+    local mods="$GOLD_MODS"; [ "$1" = gate ] && mods="$GATE_MODS"
+    printf 'read_verilog -sv %s\n' "$(for m in $mods; do printf '%s ' "$W/$1/$m.sv"; done)"
     [ -z "${CHPARAM:-}" ] || printf 'chparam %s riscv_cpu\n' "$CHPARAM"
     # Black-box BEFORE hierarchy: a parameterized instance would otherwise be derived into a
     # \$paramod copy that `blackbox <name>` no longer names, and get flattened in.

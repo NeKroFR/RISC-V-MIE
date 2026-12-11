@@ -48,7 +48,7 @@ faults by tier (misaligned, PMP R-only region: AMO faults 7 and leaves memory un
 fine; APRR 26; KTRR 24; MTE 25); AMO to UART/CLINT MMIO. `config_test`: the opcodes trap
 without A. riscv-tests `rv32ua` if the suite has them.
 
-## 3.2 B: `Zba`, `Zbb`, `Zbs` (`ENABLE_ZBA`, `ENABLE_ZBB`, `ENABLE_ZBS`)
+## 3.2 B: `Zba`, `Zbb`, `Zbs` (`ENABLE_ZBA`, `ENABLE_ZBB`, `ENABLE_ZBS`): done
 
 Three parameters (an IP integrator may want `Zba` alone). All single-cycle ALU ops:
 

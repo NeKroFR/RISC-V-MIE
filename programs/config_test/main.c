@@ -48,6 +48,15 @@
 #ifndef CFG_A
 #define CFG_A 1
 #endif
+#ifndef CFG_ZBA
+#define CFG_ZBA 1
+#endif
+#ifndef CFG_ZBB
+#define CFG_ZBB 1
+#endif
+#ifndef CFG_ZBS
+#define CFG_ZBS 1
+#endif
 #define CLINT_MTIMECMP_LO (*(volatile uint32_t *)0x02004000)
 #define CLINT_MTIMECMP_HI (*(volatile uint32_t *)0x02004004)
 
@@ -230,6 +239,19 @@ int main(void) {
     APROBE("  amo funct3=011", 0,    ".insn r 0x2F, 3, 0x00, t0, t1, x0");
     APROBE("  lr.w rs2=t1",   0,     ".insn r 0x2F, 2, 0x08, t0, t1, t1");
     APROBE("  amo funct5=00101", 0,  ".insn r 0x2F, 2, 0x14, t0, t1, x0");
+
+    // Zba/Zbb/Zbs: one sample per instruction group; values are checked by bitmanip_test.
+    print("[B]\n");
+    PROBE("  sh2add",  CFG_ZBA, ".insn r 0x33, 4, 0x10, t0, t0, t0");
+    PROBE("  andn",    CFG_ZBB, ".insn r 0x33, 7, 0x20, t0, t0, t0");
+    PROBE("  maxu",    CFG_ZBB, ".insn r 0x33, 7, 0x05, t0, t0, t0");
+    PROBE("  rol",     CFG_ZBB, ".insn r 0x33, 1, 0x30, t0, t0, t0");
+    PROBE("  cpop",    CFG_ZBB, ".insn i 0x13, 1, t0, t0, 0x602");
+    PROBE("  rori",    CFG_ZBB, ".insn i 0x13, 5, t0, t0, 0x605");
+    PROBE("  orc.b",   CFG_ZBB, ".insn i 0x13, 5, t0, t0, 0x287");
+    PROBE("  bclr",    CFG_ZBS, ".insn r 0x33, 1, 0x24, t0, t0, t0");
+    PROBE("  bexti",   CFG_ZBS, ".insn i 0x13, 5, t0, t0, 0x483");
+    PROBE("  binvi",   CFG_ZBS, ".insn i 0x13, 1, t0, t0, 0x683");
 
     // PAC (custom-0). Present: the sign ops run (an AUT would fault on a mismatch, cause 18,
     // which pac_test covers). Absent: sign and auth, both keys, all trap.

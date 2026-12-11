@@ -18,10 +18,13 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 REF="${1:-HEAD}"
 G=".synth_eqst"   # under the repo: the yowasp sandbox only sees the cwd
-MODS="mie_pkg alu controller csr_unit mte_unit muldiv_unit pmp_unit qarma64 reg_file riscv_cpu"
+MODS="mie_pkg alu bitmanip_unit controller csr_unit mte_unit muldiv_unit pmp_unit qarma64 reg_file riscv_cpu"
 rm -rf "$G"; mkdir -p "$G/pristine" "$G/gate"
 trap 'rm -rf "$G"' EXIT
-for m in $MODS; do git show "$REF:src/rtl/$m.sv" > "$G/pristine/$m.sv" || exit 2; done
+for m in $MODS; do
+    git cat-file -e "$REF:src/rtl/$m.sv" 2>/dev/null || continue   # added after REF
+    git show "$REF:src/rtl/$m.sv" > "$G/pristine/$m.sv" || exit 2
+done
 
 # name | file | text to find (must occur exactly once) | replacement
 MUTANTS=(
