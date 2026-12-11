@@ -6,21 +6,22 @@
 #   config.py <name> vparams    Verilator overrides:   -GENABLE_PAC=0 ...
 #   config.py <name> chparam    yosys overrides:       -set ENABLE_PAC 0 ...
 #   config.py <name> cflags     program defines:       -DCFG_PAC=0 ... (config_test)
-#   config.py <name> march      -march for programs:   rv32im_zicsr / rv32i_zicsr
+#   config.py <name> march      -march for programs:   rv32ima_zicsr / rv32i_zicsr
 #   config.py <name> features   what the build has:    m pac ktrr pmp1 .. pmp16 mte emte ...
 #   config.py <name> has <tok>  exit 0 iff the build has every feature token given
 #   config.py <name> missing <file>   print the `requires` tokens the build lacks (none: empty)
 #   config.py list              the profiles
 #
 # Feature tokens (for programs/<name>/requires): m pac ktrr mte emte aprr sprr gxf zifencei
-# zicntr irq, and pmpN (at least N PMP entries).
+# zicntr irq a, and pmpN (at least N PMP entries).
 import os
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULTS = {"ENABLE_M": 1, "ENABLE_PAC": 1, "ENABLE_KTRR": 1, "PMP_ENTRIES": 4,
             "ENABLE_MTE": 1, "ENABLE_EMTE": 1, "ENABLE_APRR": 1, "ENABLE_SPRR": 1,
-            "ENABLE_GXF": 1, "ENABLE_ZIFENCEI": 1, "ENABLE_ZICNTR": 1, "ENABLE_IRQ": 1}
+            "ENABLE_GXF": 1, "ENABLE_ZIFENCEI": 1, "ENABLE_ZICNTR": 1, "ENABLE_IRQ": 1,
+            "ENABLE_A": 1}
 
 
 def load(name):
@@ -79,7 +80,7 @@ def main():
         print(" ".join(f"-DCFG_{k[len('ENABLE_'):] if k.startswith('ENABLE_') else 'PMP'}={v}"
                        for k, v in p.items()))
     elif what == "march":
-        print(("rv32im" if p["ENABLE_M"] else "rv32i") + "_zicsr"
+        print("rv32i" + ("m" if p["ENABLE_M"] else "") + ("a" if p["ENABLE_A"] else "") + "_zicsr"
               + ("_zifencei" if p["ENABLE_ZIFENCEI"] else ""))
     elif what == "features":
         print(" ".join(features(p)))

@@ -5,7 +5,8 @@ module controller #(
     parameter bit ENABLE_MTE = 1'b1,
     parameter bit ENABLE_GXF = 1'b1,
     parameter bit ENABLE_IRQ  = 1'b1,
-    parameter bit ENABLE_ZIFENCEI = 1'b1
+    parameter bit ENABLE_ZIFENCEI = 1'b1,
+    parameter bit ENABLE_A    = 1'b1
 ) (
     input logic [6:0] opcode,
     input logic [2:0] funct3,
@@ -32,6 +33,9 @@ module controller #(
     output logic is_gexit,
     output logic is_gret,
     output logic is_wfi,      // M-mode WFI (with interrupts: waits for one to be pending)
+    output logic is_lr,       // LR.W  (A): a word load that sets the reservation
+    output logic is_sc,       // SC.W  (A): a word store if the reservation holds; rd = 0/1
+    output logic is_amo,      // AMO*.W (A): rd = mem[rs1], mem[rs1] = op(mem[rs1], rs2)
     input  logic [1:0] priv_mode   // 11=M, 00=U
 );
     logic [1:0] alu_op;
@@ -57,6 +61,9 @@ module controller #(
         is_gexit = 0;
         is_gret = 0;
         is_wfi = 0;
+        is_lr = 0;
+        is_sc = 0;
+        is_amo = 0;
 
         case (opcode)
             7'b0000011: begin // load
@@ -178,6 +185,24 @@ module controller #(
                     3'b000: begin reg_write = 1; result_src = 4'b0111; is_irg = 1; end // IRG rd,rs1
                     3'b001: is_stg = 1;                                                // STG rs1
                     3'b010: begin reg_write = 1; result_src = 4'b1000; is_ldg = 1; end // LDG rd,rs1
+                    default: trap_cause = 4'd2;
+                endcase
+            end
+            7'b0101111: if (!ENABLE_A) trap_cause = 4'd2; else begin // AMO: Zalrsc + Zaamo, word only
+                // Address = rs1 (imm_ext is 0 for this opcode, alu_src = 1 keeps the ALU's add
+                // equal to the AGU). aq/rl (funct7[1:0]) are ignored: one hart, in order.
+                // SC and the AMOs are stores (misalign 6, PMP W, KTRR, MTE store check); an AMO
+                // also reads (PMP R folded into its store verdict in pmp_unit) and returns
+                // the old word through the load path. LR is a word load (is_load in riscv_cpu).
+                alu_src = 1;
+                reg_write = 1;
+                result_src = 4'b0001;
+                if (funct3 != 3'b010) trap_cause = 4'd2;
+                else case (funct7[6:2])
+                    5'b00010: if (funct12[4:0] != 5'b0) trap_cause = 4'd2; else is_lr = 1;
+                    5'b00011: begin is_sc = 1; is_store = 1; result_src = 4'b1010; end
+                    5'b00001, 5'b00000, 5'b00100, 5'b01100, 5'b01000,
+                    5'b10000, 5'b10100, 5'b11000, 5'b11100: begin is_amo = 1; is_store = 1; end
                     default: trap_cause = 4'd2;
                 endcase
             end

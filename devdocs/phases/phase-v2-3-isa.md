@@ -6,7 +6,7 @@ extension gets an `ENABLE_*` parameter (default 1 in `full`/`max`), an off path 
 `config_test` (its opcodes decode illegal), a `requires` token, and its `-march` letter from
 `config.py`. The off build is proven equal to the commit before (`make equiv`).
 
-## 3.1 A: `Zalrsc` + `Zaamo` (`ENABLE_A`)
+## 3.1 A: `Zalrsc` + `Zaamo` (`ENABLE_A`): done
 
 RV32 word forms only: opcode `0x2F`, funct3 `010`. Any other funct3, LR with `rs2 != 0`, and
 unused funct5 values are illegal (2). `aq`/`rl` are ignored: one hart, in order, no caches.
@@ -29,8 +29,9 @@ level 0 and stays well under the register-file path (measure it).
 
 pmp_unit has only ever seen one of `data_read`/`data_write` at a time: with both, its
 `perm_overlay` (and the SVA that a raw load denial is never an overlay one) mixes the two
-directions. For an AMO, decide 7 vs 26 from the combined raw and overlay denials and fix the
-SVA; `sim/verilator/pmp` then drives both at once too. Same tiers and priority as plain loads
+directions. As built: an AMO drives `data_write` alone plus a new `data_rmw` input, and each
+entry's store denial counts a missing R too (raw and with the overlays), so 7 vs 26 comes out
+of the existing store path and the one-direction rule holds. Same tiers and priority as plain loads
 and stores; `mtval` = `rs1`. `MPRV` applies (data
 privilege). An SC is checked like a store whether or not it would succeed, so a fault never
 depends on the reservation.

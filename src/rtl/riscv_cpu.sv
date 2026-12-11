@@ -15,7 +15,8 @@ module riscv_cpu
     parameter bit ENABLE_GXF  = 1'b1,   // guarded execution (custom-2, 0x7D1-0x7D7)
     parameter bit ENABLE_ZIFENCEI = 1'b1,   // FENCE.I (a no-op here: no instruction cache)
     parameter bit ENABLE_ZICNTR   = 1'b1,   // cycle/time/instret counters (+ mcycle, minstret)
-    parameter bit ENABLE_IRQ      = 1'b1    // machine interrupts (mie/mip, the irq pins), WFI
+    parameter bit ENABLE_IRQ      = 1'b1,   // machine interrupts (mie/mip, the irq pins), WFI
+    parameter bit ENABLE_A        = 1'b1    // atomics: LR/SC (Zalrsc) and AMOs (Zaamo), word only
 ) (
     input logic clk,
     input logic reset,
@@ -135,6 +136,7 @@ module riscv_cpu
     logic stall;
     // WFI waits here until an interrupt is pending and enabled in mie (is_wfi needs IRQ).
     logic is_wfi, wfi_wake, irq_take;
+    logic is_lr, is_sc, is_amo;   // A extension (0 without ENABLE_A)
     assign stall = (is_pac & ~qarma_valid) | (is_muldiv & ~muldiv_valid) | (is_wfi & ~wfi_wake);
 
     // PC
@@ -175,7 +177,7 @@ module riscv_cpu
 
     controller #(
         .ENABLE_M(ENABLE_M), .ENABLE_PAC(ENABLE_PAC), .ENABLE_MTE(ENABLE_MTE), .ENABLE_GXF(ENABLE_GXF),
-        .ENABLE_ZIFENCEI(ENABLE_ZIFENCEI), .ENABLE_IRQ(ENABLE_IRQ)
+        .ENABLE_ZIFENCEI(ENABLE_ZIFENCEI), .ENABLE_IRQ(ENABLE_IRQ), .ENABLE_A(ENABLE_A)
     ) ctrl (
         .opcode(instr[6:0]),
         .funct3(instr[14:12]),
@@ -202,6 +204,9 @@ module riscv_cpu
         .is_gexit(is_gexit),
         .is_gret(is_gret),
         .is_wfi(is_wfi),
+        .is_lr(is_lr),
+        .is_sc(is_sc),
+        .is_amo(is_amo),
         .priv_mode(priv_mode)
     );
 
@@ -241,7 +246,7 @@ module riscv_cpu
                                                 ENABLE_ZICNTR))
                       | csr_cnt_denied;
 
-    assign is_load = (instr[6:0] == 7'b0000011);
+    assign is_load = (instr[6:0] == 7'b0000011) | is_lr;   // LR.W is a word load
 
     // Dedicated address adder (perf C5): rs1 + the memory-op immediate, selected by opcode
     // bits alone -- custom-1 MTE ops (instr[3]=1) use rs1 only, stores (instr[5]=1) the
@@ -254,7 +259,7 @@ module riscv_cpu
     logic        is_memop;
     logic [31:0] agu_imm, agu_addr;
     assign is_memop = (instr[6:0] == 7'b0000011) | (instr[6:0] == 7'b0100011)
-                    | (instr[6:0] == 7'b0101011);
+                    | (instr[6:0] == 7'b0101011) | (ENABLE_A && instr[6:0] == 7'b0101111);
     assign agu_imm  = instr[3] ? 32'b0
                     : instr[5] ? {{20{instr[31]}}, instr[31:25], instr[11:7]}
                     :            {{20{instr[31]}}, instr[31:20]};
@@ -311,6 +316,7 @@ module riscv_cpu
         .data_addr(data_addr_eff),
         .data_read(is_load),
         .data_write(is_store | stg_wr),   // A2: STG needs write permission to the granule
+        .data_rmw(is_amo),                // an AMO also needs R (reported as a store fault)
         .aprr_mask(aprr_mask),
         .sprr_lut(sprr[23:0]),
         .sprr_en(sprr[31]),
@@ -472,7 +478,7 @@ module riscv_cpu
         .ENABLE_M(ENABLE_M), .PMP_ENTRIES(PMP_ENTRIES), .NPP(NPP), .ENABLE_PAC(ENABLE_PAC), .ENABLE_KTRR(ENABLE_KTRR),
         .ENABLE_MTE(ENABLE_MTE), .ENABLE_EMTE(ENABLE_EMTE), .ENABLE_APRR(ENABLE_APRR),
         .ENABLE_SPRR(ENABLE_SPRR), .ENABLE_GXF(ENABLE_GXF), .ENABLE_ZICNTR(ENABLE_ZICNTR),
-        .ENABLE_IRQ(ENABLE_IRQ)
+        .ENABLE_IRQ(ENABLE_IRQ), .ENABLE_A(ENABLE_A)
     ) csr (
         .clk(clk),
         .reset(reset),
@@ -597,6 +603,42 @@ module riscv_cpu
         endcase
     end
 
+    // A extension. The AMO's new value from the old word (mem_rdata, combinational) and rs2:
+    // one cycle, the read and the write of the same word. funct5 = instr[31:27].
+    logic [31:0] amo_result;
+    always_comb begin
+        case (instr[31:27])
+            5'b00001: amo_result = rd2;                                              // swap
+            5'b00000: amo_result = mem_rdata + rd2;                                  // add
+            5'b00100: amo_result = mem_rdata ^ rd2;                                  // xor
+            5'b01100: amo_result = mem_rdata & rd2;                                  // and
+            5'b01000: amo_result = mem_rdata | rd2;                                  // or
+            5'b10000: amo_result = ($signed(mem_rdata) < $signed(rd2)) ? mem_rdata : rd2; // min
+            5'b10100: amo_result = ($signed(mem_rdata) < $signed(rd2)) ? rd2 : mem_rdata; // max
+            5'b11000: amo_result = (mem_rdata < rd2) ? mem_rdata : rd2;              // minu
+            default:  amo_result = (mem_rdata < rd2) ? rd2 : mem_rdata;              // maxu
+        endcase
+    end
+    // The LR/SC reservation: one word. LR sets it when it commits; every SC clears it; so does
+    // every trap, interrupt and instruction redirect of the privilege/G machinery (mret,
+    // genter, gexit, gret: trap_taken), so a reservation never crosses a privilege or
+    // G-mode change. An SC succeeds iff it holds the reservation for its word; its faults
+    // don't depend on that (it is checked as a store either way).
+    logic        resv_valid, sc_ok;
+    logic [29:0] resv_addr;
+    assign sc_ok = ENABLE_A & resv_valid & (resv_addr == data_addr_eff[31:2]);
+    always_ff @(posedge clk) begin
+        if (reset || !ENABLE_A) begin
+            resv_valid <= 1'b0;
+            resv_addr  <= 30'b0;
+        end else if (trap_taken || (is_sc && !stall)) begin
+            resv_valid <= 1'b0;
+        end else if (is_lr && !stall) begin
+            resv_valid <= 1'b1;
+            resv_addr  <= data_addr_eff[31:2];
+        end
+    end
+
     // Sub-word store alignment + byte enables. The commit gate (no trap, no stall) is applied
     // last, with the late exc_valid as the final AND (perf C11); same function as gating the
     // whole block on is_store && !trap_taken && !stall.
@@ -623,9 +665,9 @@ module riscv_cpu
                         default: ;
                     endcase
                 end
-                3'b010: begin // sw
-                    be_raw = 4'b1111;
-                    sd_raw = rd2;
+                3'b010: begin // sw, and SC.W / AMO*.W (A)
+                    be_raw = (is_sc & ~sc_ok) ? 4'b0000 : 4'b1111;   // a failed SC writes nothing
+                    sd_raw = is_amo ? amo_result : rd2;
                 end
                 default: ;
             endcase
@@ -634,7 +676,7 @@ module riscv_cpu
 
     assign store_commit = (~ret_taken & ~stall) & ~exc_valid;   // == ~trap_taken & ~stall
     assign mem_be       = be_raw & {4{store_commit}};
-    assign mem_re       = is_load & store_commit;                // same commit gate as stores
+    assign mem_re       = (is_load | is_amo) & store_commit;     // same commit gate as stores
     assign store_data   = sd_raw & {32{store_commit}};
 
     assign mem_wdata = store_data;
@@ -671,6 +713,7 @@ module riscv_cpu
             4'b0111: result = irg_result;         // MTE IRG
             4'b1000: result = ldg_result;         // MTE LDG
             4'b1001: result = muldiv_result;      // RV32M (iterative)
+            4'b1010: result = {31'b0, ~sc_ok};    // SC.W: 0 = stored, 1 = failed
             default: result = 32'b0;
         endcase
     end

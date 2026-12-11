@@ -13,7 +13,8 @@ module Top #(
     parameter bit ENABLE_GXF  = 1'b1,
     parameter bit ENABLE_ZIFENCEI = 1'b1,
     parameter bit ENABLE_ZICNTR   = 1'b1,
-    parameter bit ENABLE_IRQ      = 1'b1
+    parameter bit ENABLE_IRQ      = 1'b1,
+    parameter bit ENABLE_A        = 1'b1
 ) (
     input logic clk,
     input logic reset,
@@ -146,7 +147,7 @@ module Top #(
         .PMP_ENTRIES(PMP_ENTRIES), .ENABLE_MTE(ENABLE_MTE), .ENABLE_EMTE(ENABLE_EMTE),
         .ENABLE_APRR(ENABLE_APRR), .ENABLE_SPRR(ENABLE_SPRR), .ENABLE_GXF(ENABLE_GXF),
         .ENABLE_ZIFENCEI(ENABLE_ZIFENCEI), .ENABLE_ZICNTR(ENABLE_ZICNTR),
-        .ENABLE_IRQ(ENABLE_IRQ)
+        .ENABLE_IRQ(ENABLE_IRQ), .ENABLE_A(ENABLE_A)
     ) cpu (
         .clk(clk),
         .reset(reset),

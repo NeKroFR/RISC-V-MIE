@@ -17,6 +17,10 @@ module pmp_unit #(
     input  logic [31:0] data_addr,
     input  logic        data_read,
     input  logic        data_write,
+    // A read-modify-write (AMO), driven with data_write alone: the access also needs R, and
+    // a missing R is reported as a store denial (cause 7, or 26 when the overlays cause it),
+    // as the A extension requires. 0 without A.
+    input  logic        data_rmw,
 
     // APRR: per-entry AND-mask, 3 bits {X,W,R} per entry (R=bit0,W=bit1,X=bit2), applied
     // to the matched entry only. All-1s (reset) = no tightening.
@@ -242,12 +246,15 @@ module pmp_unit #(
             assign dm[i]  = data_match[i];
             assign xf[i]  = x_fault_ent[i];
             assign ldv[i] = data_read  & ld_fault_ent[i];
-            assign stv[i] = data_write & st_fault_ent[i];
-            assign dfv[i] = (data_read & ld_fault_ent[i]) | (data_write & st_fault_ent[i]);
+            // A store's denial; an AMO's also counts a missing R (data_rmw).
+            assign stv[i] = data_write & (st_fault_ent[i] | (data_rmw & ld_fault_ent[i]));
+            assign dfv[i] = (data_read & ld_fault_ent[i])
+                          | (data_write & (st_fault_ent[i] | (data_rmw & ld_fault_ent[i])));
             assign lov[i] = data_read  & ld_fault_ent[i] & ~ld_raw_ent[i];
-            assign sov[i] = data_write & st_fault_ent[i] & ~st_raw_ent[i];
+            assign sov[i] = data_write & (st_fault_ent[i] | (data_rmw & ld_fault_ent[i]))
+                                       & ~(st_raw_ent[i] | (data_rmw & ld_raw_ent[i]));
             assign lrv[i] = data_read  & ld_raw_ent[i];
-            assign srv[i] = data_write & st_raw_ent[i];
+            assign srv[i] = data_write & (st_raw_ent[i] | (data_rmw & ld_raw_ent[i]));
         end
     endgenerate
 
@@ -274,13 +281,13 @@ module pmp_unit #(
             if (data_priv == 2'b11) begin
                 ref_raw_load_fault  = data_read  & data_l & ~data_r;
                 ref_load_fault      = data_read  & data_l & ~data_r_eff;
-                ref_raw_store_fault = data_write & data_l & ~data_w;
-                ref_store_fault     = data_write & data_l & ~data_w_eff;
+                ref_raw_store_fault = data_write & data_l & ~(data_w & (data_r | ~data_rmw));
+                ref_store_fault     = data_write & data_l & ~(data_w_eff & (data_r_eff | ~data_rmw));
             end else begin
                 ref_raw_load_fault  = data_read  & ~data_r;
                 ref_load_fault      = data_read  & ~data_r_eff;
-                ref_raw_store_fault = data_write & ~data_w;
-                ref_store_fault     = data_write & ~data_w_eff;
+                ref_raw_store_fault = data_write & ~(data_w & (data_r | ~data_rmw));
+                ref_store_fault     = data_write & ~(data_w_eff & (data_r_eff | ~data_rmw));
             end
         end else begin
             ref_raw_load_fault  = data_read  & (data_priv == 2'b00) & any_active;

@@ -45,6 +45,9 @@
 #ifndef CFG_IRQ
 #define CFG_IRQ 1
 #endif
+#ifndef CFG_A
+#define CFG_A 1
+#endif
 #define CLINT_MTIMECMP_LO (*(volatile uint32_t *)0x02004000)
 #define CLINT_MTIMECMP_HI (*(volatile uint32_t *)0x02004004)
 
@@ -180,9 +183,9 @@ int main(void) {
     PROBE("  mret rs1=t0",        0, ".word 0x30228073");
     PROBE("  funct12=0x7FF",      0, ".word 0x7FF00073");
 
-    // misa describes the build: MXL = 1, I, U, M if built in, X if any MIE feature is.
+    // misa describes the build: MXL = 1, I, U, M and A if built in, X if any MIE feature is.
     {
-        uint32_t want = (1u << 30) | (1u << 8) | (1u << 20) | (CFG_M ? 1u << 12 : 0)
+        uint32_t want = (1u << 30) | (1u << 8) | (1u << 20) | (CFG_M ? 1u << 12 : 0) | (CFG_A ? 1u : 0)
                       | ((CFG_PAC || CFG_KTRR || CFG_MTE || CFG_APRR || CFG_SPRR || CFG_GXF)
                          ? 1u << 23 : 0);
         uint32_t v, v2;
@@ -209,6 +212,24 @@ int main(void) {
     PROBE("  divu",   CFG_M, ".insn r 0x33, 5, 1, t0, t0, t0");
     PROBE("  rem",    CFG_M, ".insn r 0x33, 6, 1, t0, t0, t0");
     PROBE("  remu",   CFG_M, ".insn r 0x33, 7, 1, t0, t0, t0");
+
+    // A (opcode 0x2F, word forms). The probes leave dmem_word (0) as it is: LR, SC of x0,
+    // AMOADD/AMOOR of x0. Some encodings are illegal
+    // even with A: doubleword funct3, LR with rs2 != 0, an unused funct5.
+    print("[A]\n");
+#define APROBE(name, present, insn)                                                  \
+    do {                                                                             \
+        TRAP_MCAUSE = NO_TRAP;                                                       \
+        __asm__ volatile("mv t1, %0\n" insn :: "r"(&dmem_word) : "t0", "t1", "memory"); \
+        check(name, TRAP_MCAUSE, (present) ? NO_TRAP : CAUSE_ILLEGAL);               \
+    } while (0)
+    APROBE("  lr.w",          CFG_A, ".insn r 0x2F, 2, 0x08, t0, t1, x0");
+    APROBE("  sc.w",          CFG_A, ".insn r 0x2F, 2, 0x0C, t0, t1, x0");
+    APROBE("  amoadd.w",      CFG_A, ".insn r 0x2F, 2, 0x00, t0, t1, x0");
+    APROBE("  amoor.w aq rl", CFG_A, ".insn r 0x2F, 2, 0x23, t0, t1, x0");
+    APROBE("  amo funct3=011", 0,    ".insn r 0x2F, 3, 0x00, t0, t1, x0");
+    APROBE("  lr.w rs2=t1",   0,     ".insn r 0x2F, 2, 0x08, t0, t1, t1");
+    APROBE("  amo funct5=00101", 0,  ".insn r 0x2F, 2, 0x14, t0, t1, x0");
 
     // PAC (custom-0). Present: the sign ops run (an AUT would fault on a mismatch, cause 18,
     // which pac_test covers). Absent: sign and auth, both keys, all trap.

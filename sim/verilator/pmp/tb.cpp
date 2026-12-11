@@ -1,6 +1,6 @@
 // pmp_unit vs a C model of the PMP decision (first match wins, SPRR remap ANDed with the raw
-// code, then the matched entry's APRR slot, the L/M-mode rule, the U no-match rule). NPV =
-// the physical entry count the RTL was built with (4, 8 or 16).
+// code, then the matched entry's APRR slot, the L/M-mode rule, the U no-match rule; an AMO's
+// write also needs R). NPV = the physical entry count the RTL was built with (4, 8 or 16).
 #include "Vpmp_unit.h"
 #include "verilated.h"
 #include <cstdint>
@@ -37,6 +37,7 @@ int main(int argc, char **argv) {
         uint32_t da = addrs[rng() % 6] + ((rng() % 4) ? 0 : (r32() & 0xFFC));
         // One direction at a time, as the core drives it (an AMO will need both: phase 3.1).
         int op = rng() % 3, rd = op == 1, wr = op == 2;
+        int rmw = wr && (rng() % 2);   // an AMO: a write that also needs R
 
 #if NPV == 4
         uint32_t c = 0;
@@ -57,6 +58,7 @@ int main(int argc, char **argv) {
         m->aprr_mask = aprr;
         m->sprr_lut = lut; m->sprr_en = sen; m->priv_mode = pm; m->data_priv = dp;
         m->pc = pc; m->data_addr = da; m->data_read = rd; m->data_write = wr;
+        m->data_rmw = rmw;
         m->eval();
 
         auto match = [&](int j, uint32_t a) -> bool {
@@ -90,7 +92,7 @@ int main(int argc, char **argv) {
                 int e = eff(fd, ov);
                 bool bind = (dp == 3) ? (cfg[fd] >> 7) : true;
                 el[ov] = rd && bind && !(e & 1);
-                es[ov] = wr && bind && !(e & 2);
+                es[ov] = wr && bind && (!(e & 2) || (rmw && !(e & 1)));
             } else {
                 el[ov] = rd && dp == 0 && any;
                 es[ov] = wr && dp == 0 && any;

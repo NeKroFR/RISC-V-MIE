@@ -22,6 +22,7 @@ nothing commits and the core traps.
 |-----------|-------------|
 | RV32I | ADD, SUB, AND, OR, XOR, SLL, SRL, SRA, SLT, SLTU + immediate forms, LB/H/W/BU/HU, SB/H/W, BEQ/NE/LT/GE/LTU/GEU, JAL, JALR, LUI, AUIPC, ECALL, EBREAK, FENCE (no-op), MRET |
 | RV32M | MUL, MULH, MULHSU, MULHU (2 cycles), DIV, DIVU, REM, REMU (9 cycles) |
+| RV32A | LR.W, SC.W, AMOSWAP/ADD/XOR/AND/OR/MIN/MAX/MINU/MAXU.W (one cycle; see [Atomics](#atomics)) |
 | Zicsr | CSRRW, CSRRS, CSRRC, CSRRWI, CSRRSI, CSRRCI |
 | Zifencei | FENCE.I (a no-op: no cache, and a store to IMEM is visible to the next fetch) |
 | Zicntr | RDCYCLE, RDTIME, RDINSTRET (+ high halves) |
@@ -35,7 +36,7 @@ nothing commits and the core traps.
 The optional features are parameters on `Top` (passed to `riscv_cpu`): `ENABLE_M`,
 `ENABLE_PAC`, `ENABLE_KTRR`, `PMP_ENTRIES` (0 to 16, default 4), `ENABLE_MTE`, `ENABLE_EMTE`,
 `ENABLE_APRR`, `ENABLE_SPRR`, `ENABLE_GXF`, `ENABLE_ZIFENCEI`, `ENABLE_ZICNTR`,
-`ENABLE_IRQ`. All default to on. Profiles are in `configs/`.
+`ENABLE_IRQ`, `ENABLE_A`. All default to on. Profiles are in `configs/`.
 
 ![Configuration](./img/config.svg)
 
@@ -51,7 +52,7 @@ and ignore writes); a `pmpcfgN`, `pmpaddrN` or `aprrN` CSR with no entry behind 
 unknown. With no entries, U-mode is unrestricted. Without EMTE, `mte_ctrl` SYNC and
 STRICT read 0 and tag 0xF is an ordinary tag. Without GXF, the IMEM seal (stores to code after
 PROTECT, cause 24) goes too, since it belongs to GXF. `misa` (read-only) shows RV32, I, U, M
-when built in, and X when any MIE feature is (each adds custom opcodes or CSRs). A broken combination (EMTE without MTE,
+and A when built in, and X when any MIE feature is (each adds custom opcodes or CSRs). A broken combination (EMTE without MTE,
 APRR/SPRR without PMP entries) stops elaboration with an error.
 
 ## Datapath
@@ -512,6 +513,23 @@ routines of different lengths. A clock outside the core (the CLINT's `mtime`, v2
 still measures a call's wall time, as on any platform: guarded code that handles secrets
 must not branch on them.
 `gxf_resume_test` runs that attack and checks it fails.
+
+### Atomics
+
+`ENABLE_A`: LR/SC (Zalrsc) and the AMOs (Zaamo), word forms only; `aq`/`rl` are ignored (one
+hart, in order, no cache). Data memory reads are combinational and writes land at the clock
+edge, so an AMO takes one cycle like any other instruction: `rd` gets the old word,
+`mem[rs1]` gets `op(old, rs2)`.
+
+- **Faults.** LR is a word load (misaligned 4, PMP 5, overlay 26, MTE 25). SC and the AMOs
+  are word stores (misaligned 6, PMP 7, overlay 26, KTRR or sealed IMEM 24, MTE 25); an AMO
+  also needs PMP read permission, and a missing R is reported the same way as a missing W (7,
+  or 26 when SPRR/APRR removed it). Same priority as plain loads and stores. A faulting AMO or
+  SC changes nothing; a refused one doesn't consume a UART RX byte.
+- **Reservation.** One word. LR sets it, every SC clears it (success or not), and so does every
+  trap, interrupt, `mret`, `genter`, `gexit` and `gret`, so an LR in one privilege or G-mode
+  never pairs with an SC in another. An SC is checked as a store whether or not it would
+  succeed: its faults never depend on the reservation. `rd` = 0 if it stored, 1 if not.
 
 ## Multi-cycle units
 
