@@ -4,7 +4,7 @@ Roadmap: [ROADMAP.md](../ROADMAP.md), row 5. Four independent items, each option
 small and security-relevant (it seeds PAC keys and `mte_seed`), so it goes first. Debug,
 F/D and S+Sv32 are each a large design of their own and get their own spec before any code.
 
-## 5.1 Zkr: the `seed` CSR (`ENABLE_ZKR`)
+## 5.1 Zkr: the `seed` CSR (`ENABLE_ZKR`): done
 
 Ratified scalar-crypto Zkr (v1.0.1), on an entropy source outside the core:
 
@@ -33,6 +33,14 @@ outside ES16, values change, `csrr`/`csrrsi 0` illegal, `csrrs` with rs1 != 0 le
 ignored, U-mode illegal until USEED then legal, `mseccfg` WARL, U-mode `mseccfg` illegal, a
 trapped access consumes nothing (SVA). `config_test`: the three CSRs both ways. Equiv: the off
 build vs the pins commit.
+
+**As built.** As specified. The model's WAIT is 128 cycles (a test poll loop is ~20 cycles a
+read, so a shorter WAIT is gone before it can be observed). Pins 721e053; off build vs it
+EQUIVALENT (3433/3433). zkr_test 22 checks; 6 RTL mutants caught (read-only access allowed, no
+USEED gate, entropy outside ES16, mseccfg WARL: by the test; take on a trapped access, take
+outside ES16: by the new SVA). Cells full +128, max +121; depth unchanged; off profiles
+unchanged. `depth.py` now skips an endpoint whose bits are all constants (`es_take` in an
+off build), which crashed synth-check.
 
 ## Later (own specs first)
 

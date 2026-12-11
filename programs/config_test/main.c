@@ -60,6 +60,9 @@
 #ifndef CFG_C
 #define CFG_C 1
 #endif
+#ifndef CFG_ZKR
+#define CFG_ZKR 1
+#endif
 #define CLINT_MTIMECMP_LO (*(volatile uint32_t *)0x02004000)
 #define CLINT_MTIMECMP_HI (*(volatile uint32_t *)0x02004004)
 
@@ -274,6 +277,13 @@ int main(void) {
                      "j    2f\n"
                      "2:\n" ::: "t0", "memory");
     check("  jump to a 2-aligned target", TRAP_MCAUSE, CFG_C ? NO_TRAP : 0);
+
+    // Zkr: seed is only legal as a read-write access (a plain csrr traps even when present);
+    // mseccfg/mseccfgh exist with it. The seed values themselves are zkr_test's.
+    print("[ZKR]\n");
+    PROBE("  csrrw seed",      CFG_ZKR, "csrrw t0, 0x015, x0");
+    PROBE("  csrr seed",       0,       "csrr t0, 0x015");
+    CSR(0x747, CFG_ZKR); CSR(0x757, CFG_ZKR);
 
     // PAC (custom-0). Present: the sign ops run (an AUT would fault on a mismatch, cause 18,
     // which pac_test covers). Absent: sign and auth, both keys, all trap.

@@ -18,7 +18,8 @@ module csr_unit
     parameter bit ENABLE_IRQ    = 1'b1,
     parameter bit ENABLE_A      = 1'b1,
     parameter bit ENABLE_C      = 1'b1,
-    parameter bit ENABLE_B      = 1'b1    // Zba, Zbb and Zbs all built in (misa.B)
+    parameter bit ENABLE_B      = 1'b1,   // Zba, Zbb and Zbs all built in (misa.B)
+    parameter bit ENABLE_ZKR    = 1'b1    // seed CSR, mseccfg.USEED
 ) (
     input  logic        clk,
     input  logic        reset,
@@ -50,6 +51,11 @@ module csr_unit
     output logic [1:0]  priv_mode,  // 11=M, 00=U
     output logic [1:0]  data_priv,  // privilege for load/store checks (mstatus.MPRV)
     output logic [2:0]  mcounteren_out, // Zicntr: U-mode may read cycle (b0), time (b1), instret (b2)
+    // Zkr: the SoC's entropy source, read through seed; es_take = this instruction consumed it
+    input  logic [1:0]  es_opst,
+    input  logic [15:0] es_entropy,
+    output logic        es_take,
+    output logic        mseccfg_useed_out,  // U-mode may access seed (checked in riscv_cpu)
 
     // Machine interrupts (ENABLE_IRQ): the pins, the platform timer, and the decision.
     input  logic        irq_msip, irq_mtip, irq_meip,
@@ -315,6 +321,10 @@ module csr_unit
             CSR_GXF_CAUSE: csr_rdata = ENABLE_GXF ? gxf_cause : 32'b0;
             CSR_GXF_TVAL:  csr_rdata = ENABLE_GXF ? gxf_tval : 32'b0;
             12'h306:            csr_rdata = {29'b0, mcounteren_out};
+            // seed: {OPST, 0, entropy}; the 16 bits only in ES16 (10), never stale ones.
+            12'h015: csr_rdata = !ENABLE_ZKR ? 32'b0
+                               : {es_opst, 14'b0, (es_opst == 2'b10) ? es_entropy : 16'b0};
+            12'h747: csr_rdata = {23'b0, mseccfg_useed_out, 8'b0};   // mseccfg: USEED only
             12'h320:            csr_rdata = ENABLE_ZICNTR ? {29'b0, inhibit_ir, 1'b0, inhibit_cy} : 32'b0;
             12'hB00, 12'hC00: csr_rdata = ENABLE_ZICNTR ? mcycle[31:0]  : 32'b0;
             12'hB80, 12'hC80: csr_rdata = ENABLE_ZICNTR ? mcycle[63:32] : 32'b0;
@@ -428,6 +438,12 @@ module csr_unit
     assign en_mcountinhibit = ENABLE_ZICNTR & (csr_go & (csr_addr == 12'h320)) & ~exc_valid;
     logic en_mcounteren;
     assign en_mcounteren  = ENABLE_ZICNTR & (csr_go & (csr_addr == 12'h306)) & ~exc_valid;
+    // Zkr: a seed access retires (write enables' gating) and the source had 16 bits: consumed.
+    // A trapped, interrupted or stalled access takes nothing.
+    logic en_mseccfg, useed;
+    assign es_take    = ENABLE_ZKR & (csr_go & (csr_addr == 12'h015) & (es_opst == 2'b10)) & ~exc_valid;
+    assign en_mseccfg = ENABLE_ZKR & (csr_go & (csr_addr == 12'h747)) & ~exc_valid;
+    assign mseccfg_useed_out = ENABLE_ZKR & useed;
 
     // APRR: free until locked (b31, sticky). Once locked the mask can only tighten (AND):
     // dropped permissions never come back.
@@ -585,11 +601,13 @@ module csr_unit
             mcycle     <= 64'b0;
             minstret   <= 64'b0;
             mcounteren <= 3'b0;
+            useed      <= 1'b0;
             inhibit_cy <= 1'b0;
             inhibit_ir <= 1'b0;
             mie_r      <= 3'b0;
         end else begin
             if (en_mie) mie_r <= {csr_new_val[11], csr_new_val[7], csr_new_val[3]};
+            if (en_mseccfg) useed <= csr_new_val[8];
             if (ENABLE_ZICNTR) begin
                 mcycle <= exc_valid ? mcycle_inc : mcycle_wr;
                 if (~exc_valid) minstret <= minstret_wr;

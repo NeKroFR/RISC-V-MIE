@@ -28,6 +28,7 @@ nothing commits and the core traps.
 | Zbb | ANDN, ORN, XNOR, CLZ, CTZ, CPOP, MIN, MAX, MINU, MAXU, SEXT.B, SEXT.H, ZEXT.H, ROL, ROR, RORI, ORC.B, REV8 |
 | Zbs | BSET, BCLR, BINV, BEXT and the immediate forms BSETI, BCLRI, BINVI, BEXTI |
 | Zicsr | CSRRW, CSRRS, CSRRC, CSRRWI, CSRRSI, CSRRCI |
+| Zkr | the `seed` CSR: 16 bits from the SoC's entropy source (see [Entropy source](#entropy-source-zkr)) |
 | Zifencei | FENCE.I (a no-op: no cache, and a store to IMEM is visible to the next fetch) |
 | Zicntr | RDCYCLE, RDTIME, RDINSTRET (+ high halves) |
 | Machine mode | MRET; WFI (waits for an interrupt; a no-op without `ENABLE_IRQ`) |
@@ -40,7 +41,7 @@ nothing commits and the core traps.
 The optional features are parameters on `Top` (passed to `riscv_cpu`): `ENABLE_M`,
 `ENABLE_PAC`, `ENABLE_KTRR`, `PMP_ENTRIES` (0 to 16, default 4), `ENABLE_MTE`, `ENABLE_EMTE`,
 `ENABLE_APRR`, `ENABLE_SPRR`, `ENABLE_GXF`, `ENABLE_ZIFENCEI`, `ENABLE_ZICNTR`,
-`ENABLE_IRQ`, `ENABLE_A`, `ENABLE_ZBA`, `ENABLE_ZBB`, `ENABLE_ZBS`, `ENABLE_C`. All default to on. Profiles are in `configs/`.
+`ENABLE_IRQ`, `ENABLE_A`, `ENABLE_ZBA`, `ENABLE_ZBB`, `ENABLE_ZBS`, `ENABLE_C`, `ENABLE_ZKR`. All default to on. Profiles are in `configs/`.
 
 ![Configuration](./img/config.svg)
 
@@ -222,6 +223,7 @@ set by hardware, grey reads 0.
 
 | Address | Name | What |
 |---------|------|------|
+| `0x015` | seed | Zkr: `{OPST, 0, entropy[15:0]}`; read-write access only ([Entropy source](#entropy-source-zkr)) |
 | `0x300` | mstatus | MIE, MPIE, MPP, MPRV (below) |
 | `0x301` | misa | read-only: RV32, I, U, and M, A, C if built in, B if Zba+Zbb+Zbs are, X if any MIE feature is |
 | `0x305` | mtvec | trap vector (reset `0x100`); MODE `01` (vectored) with `ENABLE_IRQ`, else direct only |
@@ -233,6 +235,8 @@ set by hardware, grey reads 0.
 | `0x342` | mcause | trap cause |
 | `0x343` | mtval | trap value |
 | `0x344` | mip | pending MSIP (b3), MTIP (b7), MEIP (b11): follow the pins, writes ignored |
+| `0x747` | mseccfg | Zkr: USEED (b8) lets U-mode access `seed` (reset 0); other bits read 0 |
+| `0x757` | mseccfgh | Zkr: reads 0 |
 | `0xB00`, `0xB80` | mcycle, mcycleh | clock count, 64 bits (stalls included; not while `G` = 1) |
 | `0xB02`, `0xB82` | minstret, minstreth | completed instructions, 64 bits (a trapped one doesn't count; nor guarded ones) |
 | `0xC00`-`0xC02`, `0xC80`-`0xC82` | cycle, time, instret (+h) | read-only copies for U-mode; `time` is the cycle count (no timer yet) |
@@ -565,6 +569,25 @@ two IMEM words each cycle, `instr` (the word holding `pc`) and `instr_next` (the
 - **Trap handlers** that skip the trapping instruction must add its length, 2 or 4 (read its
   low bits); the programs' `start.s` do when built with C (`.if RVC`, see `programs/common.mk`).
 
+### Entropy source (Zkr)
+
+`ENABLE_ZKR`: the `seed` CSR (0x015) hands software 16 bits from an entropy source outside the
+core, to seed PAC keys, `mte_seed` or a DRBG. The SoC drives `es_opst` and `es_entropy`; the
+core pulses `es_take` when an instruction consumed them.
+
+- **Value.** `{OPST[31:30], 0, entropy[15:0]}`. OPST: `00` BIST (start-up self-test), `01`
+  WAIT (no fresh bits yet), `10` ES16 (16 bits), `11` DEAD (the source failed). The entropy
+  field is 0 in every state but ES16, so no bits are ever returned twice.
+- **Access.** Only with a read-write instruction: `csrrw`/`csrrwi`, or `csrrs`/`csrrc(i)` with
+  a nonzero source. A plain `csrr` is illegal (2), so a read can't consume entropy by accident.
+  Written values are ignored. U-mode only with `mseccfg.USEED` (0x747, b8; reset 0).
+- **Consumption.** `es_take` follows the CSR write enables: the access retires (no exception,
+  no interrupt, not stalled) in ES16. A trapped access takes nothing.
+- **Timing.** One cycle in every state; software polls on WAIT.
+- **Top's source** (`entropy_src.sv`) is a simulation model: a fixed-seed xorshift, BIST for
+  64 cycles after reset, WAIT for 128 cycles after each take, never DEAD. It is not a TRNG. A
+  real SoC connects a physical noise source and its health tests.
+
 ## Multi-cycle units
 
 PAC and RV32M stall the core while they run. The PC, register writes, stores, CSR writes and
@@ -629,6 +652,8 @@ All in `src/rtl/`.
 | `pmp_unit.sv` | PMP + SPRR + APRR |
 | `mte_unit.sv` | tag RAM, tag check, IRG/STG/LDG |
 | `qarma64.sv` | QARMA-64-5 cipher for PAC |
+| `clint.sv` | SoC: machine timer and software interrupt (Top, with `ENABLE_IRQ`) |
+| `entropy_src.sv` | SoC: simulation model of the entropy source behind `seed` (Top, with `ENABLE_ZKR`) |
 | `mie_pkg.sv` | shared constants: cause codes, CSR addresses |
 
 The core tells memory when an access really happens: the store byte-enables are non-zero only

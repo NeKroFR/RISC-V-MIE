@@ -18,7 +18,8 @@ module Top #(
     parameter bit ENABLE_ZBA      = 1'b1,
     parameter bit ENABLE_ZBB      = 1'b1,
     parameter bit ENABLE_ZBS      = 1'b1,
-    parameter bit ENABLE_C        = 1'b1
+    parameter bit ENABLE_C        = 1'b1,
+    parameter bit ENABLE_ZKR      = 1'b1
 ) (
     input logic clk,
     input logic reset,
@@ -36,6 +37,8 @@ module Top #(
     logic [31:0] clint_rdata;
     logic [63:0] mtime;
     logic        es_take;      // entropy source: the core consumed its 16 bits (Zkr seed)
+    logic [1:0]  es_opst;
+    logic [15:0] es_entropy;
 
     logic [31:0] pc, instr, instr_next, mem_addr, mem_wdata, mem_rdata;
     logic [3:0]  mem_be;
@@ -147,6 +150,14 @@ module Top #(
         assign mtime       = 64'b0;
     end
 
+    // Entropy source behind the Zkr seed CSR: a simulation model (entropy_src.sv), with ENABLE_ZKR.
+    if (ENABLE_ZKR) begin : g_es
+        entropy_src es_i (.clk(clk), .reset(reset), .take(es_take), .opst(es_opst), .entropy(es_entropy));
+    end else begin : g_no_es
+        assign es_opst    = 2'b00;
+        assign es_entropy = 16'b0;
+    end
+
     // Initialize the CPU
     riscv_cpu #(
         .ENABLE_M(ENABLE_M), .ENABLE_PAC(ENABLE_PAC), .ENABLE_KTRR(ENABLE_KTRR),
@@ -155,7 +166,7 @@ module Top #(
         .ENABLE_ZIFENCEI(ENABLE_ZIFENCEI), .ENABLE_ZICNTR(ENABLE_ZICNTR),
         .ENABLE_IRQ(ENABLE_IRQ), .ENABLE_A(ENABLE_A),
         .ENABLE_ZBA(ENABLE_ZBA), .ENABLE_ZBB(ENABLE_ZBB), .ENABLE_ZBS(ENABLE_ZBS),
-        .ENABLE_C(ENABLE_C)
+        .ENABLE_C(ENABLE_C), .ENABLE_ZKR(ENABLE_ZKR)
     ) cpu (
         .clk(clk),
         .reset(reset),
@@ -171,8 +182,8 @@ module Top #(
         .irq_mtip(irq_mtip),
         .irq_meip(irq_meip),
         .mtime(mtime),
-        .es_opst(2'b00),
-        .es_entropy(16'b0),
+        .es_opst(es_opst),
+        .es_entropy(es_entropy),
         .es_take(es_take)
     );
 endmodule

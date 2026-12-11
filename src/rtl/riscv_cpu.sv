@@ -20,7 +20,8 @@ module riscv_cpu
     parameter bit ENABLE_ZBA      = 1'b1,   // address generation: sh1add/sh2add/sh3add
     parameter bit ENABLE_ZBB      = 1'b1,   // basic bit manipulation (clz, cpop, min/max, rotates, ...)
     parameter bit ENABLE_ZBS      = 1'b1,   // single-bit ops: bset/bclr/binv/bext (+ immediates)
-    parameter bit ENABLE_C        = 1'b1    // compressed instructions (Zca): IALIGN 16
+    parameter bit ENABLE_C        = 1'b1,   // compressed instructions (Zca): IALIGN 16
+    parameter bit ENABLE_ZKR      = 1'b1    // entropy source: the seed CSR (es_* pins), mseccfg.USEED
 ) (
     input logic clk,
     input logic reset,
@@ -278,10 +279,15 @@ module riscv_cpu
                           & (insn[23:22] == 2'b00) & ~cnt_en[insn[21:20]];
     logic csr_ro_write;
     assign csr_ro_write = is_csr & (insn[31:30] == 2'b11) & csr_writes;
+    // Zkr: seed must be accessed with a write (csrrw, or csrrs/c with a nonzero source), so a
+    // plain read can't consume entropy; U-mode only with mseccfg.USEED.
+    logic mseccfg_useed, csr_seed_denied;
+    assign csr_seed_denied = ENABLE_ZKR & is_csr & (insn[31:20] == 12'h015)
+                           & (~csr_writes | ((priv_mode == 2'b00) & ~mseccfg_useed));
     assign csr_unimpl = csr_ro_write | (is_csr & ~is_known_csr(insn[31:20], PMP_ENTRIES, ENABLE_PAC, ENABLE_KTRR,
                                                 ENABLE_MTE, ENABLE_APRR, ENABLE_SPRR, ENABLE_GXF,
-                                                ENABLE_ZICNTR))
-                      | csr_cnt_denied;
+                                                ENABLE_ZICNTR, ENABLE_ZKR))
+                      | csr_cnt_denied | csr_seed_denied;
 
     assign is_load = (insn[6:0] == 7'b0000011) | is_lr;   // LR.W is a word load
 
@@ -309,7 +315,6 @@ module riscv_cpu
     logic [31:0] data_addr_eff;
     assign mte_en = mte_ctrl[0];
 
-    assign es_take = 1'b0;
     assign data_addr_eff = mte_en ? (agu_addr & ~mie_pkg::MTE_TAG_MASK) : agu_addr;
 
     // A2: STG recolors a granule -- like a store, it must have write permission to it (ARM
@@ -529,7 +534,7 @@ module riscv_cpu
         .ENABLE_MTE(ENABLE_MTE), .ENABLE_EMTE(ENABLE_EMTE), .ENABLE_APRR(ENABLE_APRR),
         .ENABLE_SPRR(ENABLE_SPRR), .ENABLE_GXF(ENABLE_GXF), .ENABLE_ZICNTR(ENABLE_ZICNTR),
         .ENABLE_IRQ(ENABLE_IRQ), .ENABLE_A(ENABLE_A), .ENABLE_C(ENABLE_C),
-        .ENABLE_B(ENABLE_ZBA && ENABLE_ZBB && ENABLE_ZBS)
+        .ENABLE_B(ENABLE_ZBA && ENABLE_ZBB && ENABLE_ZBS), .ENABLE_ZKR(ENABLE_ZKR)
     ) csr (
         .clk(clk),
         .reset(reset),
@@ -556,6 +561,8 @@ module riscv_cpu
         .priv_mode(priv_mode),
         .data_priv(data_priv),
         .mcounteren_out(mcounteren),
+        .es_opst(es_opst), .es_entropy(es_entropy), .es_take(es_take),
+        .mseccfg_useed_out(mseccfg_useed),
         .irq_msip(irq_msip), .irq_mtip(irq_mtip), .irq_meip(irq_meip), .mtime(mtime),
         .is_wfi(is_wfi), .irq_take(irq_take), .irq_cause(irq_cause), .wfi_wake(wfi_wake),
         .pmpcfg_out(pmpcfg),
@@ -782,6 +789,10 @@ module riscv_cpu
     // MTE strip invariant: no tag nibble reaches PMP/KTRR/mem_addr when MTE is enabled.
     assert property (@(posedge clk) disable iff (reset)
         mte_en |-> (data_addr_eff[27:24] == 4'h0));
+    // Zkr: entropy is consumed only by a seed access that retires (no trap, not stalled), in ES16.
+    assert property (@(posedge clk) disable iff (reset)
+        es_take |-> (ENABLE_ZKR && is_csr && insn[31:20] == 12'h015 && !exc_valid && !stall
+                     && es_opst == 2'b10));
     // C5: the dedicated address adder equals the ALU's address add on every memory op.
     assert property (@(posedge clk) disable iff (reset)
         is_memop |-> (agu_addr == alu_result));
