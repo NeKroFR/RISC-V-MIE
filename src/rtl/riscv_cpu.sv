@@ -13,7 +13,8 @@ module riscv_cpu
     parameter bit ENABLE_APRR = 1'b1,   // per-entry permission overlay (needs PMP)
     parameter bit ENABLE_SPRR = 1'b1,   // permission-index remap (needs PMP)
     parameter bit ENABLE_GXF  = 1'b1,   // guarded execution (custom-2, 0x7D1-0x7D7)
-    parameter bit ENABLE_ZIFENCEI = 1'b1    // FENCE.I (a no-op here: no instruction cache)
+    parameter bit ENABLE_ZIFENCEI = 1'b1,   // FENCE.I (a no-op here: no instruction cache)
+    parameter bit ENABLE_ZICNTR   = 1'b1    // cycle/time/instret counters (+ mcycle, minstret)
 ) (
     input logic clk,
     input logic reset,
@@ -210,10 +211,22 @@ module riscv_cpu
     // rs1 / uimm. A pure read (csrr = csrrs rd, csr, x0) has no write side effects at all.
     logic csr_writes;
     assign csr_writes = (instr[13:12] == 2'b01) | (instr[19:15] != 5'b0);
+    // Zicntr: U-mode reads cycle/time/instret (0xC00-0xC02, 0xC80-0xC82) only with the
+    // matching mcounteren bit; without it the access is illegal.
+    // (0xC03/0xC83, index 3, are unknown CSRs and trap anyway; the 4th enable bit is 0.)
+    logic [2:0] mcounteren;
+    logic [3:0] cnt_en;
+    logic       csr_cnt_denied;
+    assign cnt_en = {1'b0, mcounteren};
+    assign csr_cnt_denied = is_csr & (priv_mode == 2'b00)
+                          & ((instr[31:24] == 8'hC0) | (instr[31:24] == 8'hC8))
+                          & (instr[23:22] == 2'b00) & ~cnt_en[instr[21:20]];
     logic csr_ro_write;
     assign csr_ro_write = is_csr & (instr[31:30] == 2'b11) & csr_writes;
     assign csr_unimpl = csr_ro_write | (is_csr & ~is_known_csr(instr[31:20], PMP_ENTRIES, ENABLE_PAC, ENABLE_KTRR,
-                                                ENABLE_MTE, ENABLE_APRR, ENABLE_SPRR, ENABLE_GXF));
+                                                ENABLE_MTE, ENABLE_APRR, ENABLE_SPRR, ENABLE_GXF,
+                                                ENABLE_ZICNTR))
+                      | csr_cnt_denied;
 
     assign is_load = (instr[6:0] == 7'b0000011);
 
@@ -436,7 +449,7 @@ module riscv_cpu
     csr_unit #(
         .ENABLE_M(ENABLE_M), .PMP_ENTRIES(PMP_ENTRIES), .ENABLE_PAC(ENABLE_PAC), .ENABLE_KTRR(ENABLE_KTRR),
         .ENABLE_MTE(ENABLE_MTE), .ENABLE_EMTE(ENABLE_EMTE), .ENABLE_APRR(ENABLE_APRR),
-        .ENABLE_SPRR(ENABLE_SPRR), .ENABLE_GXF(ENABLE_GXF)
+        .ENABLE_SPRR(ENABLE_SPRR), .ENABLE_GXF(ENABLE_GXF), .ENABLE_ZICNTR(ENABLE_ZICNTR)
     ) csr (
         .clk(clk),
         .reset(reset),
@@ -461,6 +474,7 @@ module riscv_cpu
         .csr_op(instr[14:12]),
         .csr_rdata(csr_rdata),
         .priv_mode(priv_mode),
+        .mcounteren_out(mcounteren),
         .pmpcfg0_out(pmpcfg0),
         .pmpaddr_out(pmpaddr),
         .pac_ia_key_out(pac_ia_key),

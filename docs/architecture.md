@@ -24,6 +24,7 @@ nothing commits and the core traps.
 | RV32M | MUL, MULH, MULHSU, MULHU (2 cycles), DIV, DIVU, REM, REMU (9 cycles) |
 | Zicsr | CSRRW, CSRRS, CSRRC, CSRRWI, CSRRSI, CSRRCI |
 | Zifencei | FENCE.I (a no-op: no cache, and a store to IMEM is visible to the next fetch) |
+| Zicntr | RDCYCLE, RDTIME, RDINSTRET (+ high halves) |
 | custom-0 (PAC) | PACIA, PACDA, AUTIA, AUTDA |
 | custom-1 (MTE) | IRG, STG, LDG |
 | custom-2 (GXF) | genter, gexit, gret |
@@ -32,7 +33,8 @@ nothing commits and the core traps.
 
 The optional features are parameters on `Top` (passed to `riscv_cpu`): `ENABLE_M`,
 `ENABLE_PAC`, `ENABLE_KTRR`, `PMP_ENTRIES` (0 to 4), `ENABLE_MTE`, `ENABLE_EMTE`,
-`ENABLE_APRR`, `ENABLE_SPRR`, `ENABLE_GXF`, `ENABLE_ZIFENCEI`. All default to on. Profiles are in `configs/`.
+`ENABLE_APRR`, `ENABLE_SPRR`, `ENABLE_GXF`, `ENABLE_ZIFENCEI`, `ENABLE_ZICNTR`. All default
+to on. Profiles are in `configs/`.
 
 ![Configuration](./img/config.svg)
 
@@ -180,10 +182,14 @@ set by hardware, grey reads 0.
 | `0x300` | mstatus | MIE, MPIE, MPP (below) |
 | `0x301` | misa | read-only: RV32, I, U, M if built in, X if any MIE feature is |
 | `0x305` | mtvec | trap vector (reset `0x100`, direct mode only) |
+| `0x306` | mcounteren | which counters U-mode may read: CY, TM, IR (reset 0: none) |
 | `0x340` | mscratch | scratch for trap handlers |
 | `0x341` | mepc | trapping PC |
 | `0x342` | mcause | trap cause |
 | `0x343` | mtval | trap value |
+| `0xB00`, `0xB80` | mcycle, mcycleh | clock count, 64 bits (stalls included) |
+| `0xB02`, `0xB82` | minstret, minstreth | completed instructions, 64 bits (a trapped one doesn't count) |
+| `0xC00`-`0xC02`, `0xC80`-`0xC82` | cycle, time, instret (+h) | read-only copies for U-mode; `time` is the cycle count (no timer yet) |
 | `0x3A0` | pmpcfg0 | PMP config, entries 0-3 ([PMP](#pmp)) |
 | `0x3B0`-`0x3B3` | pmpaddr0-3 | PMP addresses |
 | `0x7C0`-`0x7C3` | pac_ia_key0-3 | PAC IA key, 128 bits ([PAC](#pac)) |
@@ -210,6 +216,9 @@ set by hardware, grey reads 0.
 - `MPP` only takes `00` (U) or `11` (M). Writing `01` or `10` keeps the old value.
 - Bit 13 (`MPG`) is retired and reads 0.
 - `mtvec` mode bits always read `00`.
+- Writing a read-only CSR (address bits [11:10] = `11`) is illegal; `csrr` (CSRRS/CSRRC with
+  x0) is a pure read with no write side effects. U-mode reaches only user-level CSRs (the
+  counters, with their `mcounteren` bit).
 - Any CSR not listed here (and not one of the mandatory read-only ones: `mie`, `mip`,
   `mvendorid`, `marchid`, `mimpid`, `mhartid`, which read 0) is an illegal instruction.
   Missing counters never pretend to exist, and neither do the CSRs of a feature the core

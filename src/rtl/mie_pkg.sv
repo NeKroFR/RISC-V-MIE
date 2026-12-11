@@ -55,7 +55,8 @@ package mie_pkg;
     // unknown address, so software can't mistake the feature for present.
     function automatic logic is_known_csr(input logic [11:0] addr, input int pmp_n,
                                           input logic pac, input logic ktrr, input logic mte,
-                                          input logic aprr, input logic sprr, input logic gxf);
+                                          input logic aprr, input logic sprr, input logic gxf,
+                                          input logic zicntr);
         return (addr == 12'h300) || (addr == 12'h301)      // mstatus, misa
              || (addr == 12'h304) || (addr == 12'h305)      // mie, mtvec
              || (addr >= 12'h340 && addr <= 12'h344)         // mscratch, mepc, mcause, mtval, mip
@@ -67,6 +68,11 @@ package mie_pkg;
              || (aprr && addr == CSR_APRR)
              || (sprr && addr == CSR_SPRR)
              || (gxf  && addr >= CSR_GXF_VEC && addr <= CSR_GXF_TVAL)
+             || (zicntr && (addr == 12'h306                         // mcounteren
+                            || addr == 12'hB00 || addr == 12'hB02   // mcycle, minstret
+                            || addr == 12'hB80 || addr == 12'hB82   // mcycleh, minstreth
+                            || (addr >= 12'hC00 && addr <= 12'hC02) // cycle, time, instret
+                            || (addr >= 12'hC80 && addr <= 12'hC82)))
              || (addr >= 12'hF11 && addr <= 12'hF14);        // mvendorid, marchid, mimpid, mhartid
     endfunction
 

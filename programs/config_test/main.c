@@ -39,6 +39,9 @@
 #ifndef CFG_ZIFENCEI
 #define CFG_ZIFENCEI 1
 #endif
+#ifndef CFG_ZICNTR
+#define CFG_ZICNTR 1
+#endif
 
 #define UART_ADDR     (*(volatile uint32_t *)0x40000000)
 #define TRAP_MCAUSE   (*(volatile uint32_t *)0x80000100)   // written by start.s's handler
@@ -116,7 +119,8 @@ int main(void) {
     print(" KTRR="); print_hex(CFG_KTRR); print(" PMP="); print_hex(CFG_PMP);
     print(" MTE="); print_hex(CFG_MTE); print(" EMTE="); print_hex(CFG_EMTE);
     print(" APRR="); print_hex(CFG_APRR); print(" SPRR="); print_hex(CFG_SPRR);
-    print(" GXF="); print_hex(CFG_GXF); print(" ZIFENCEI="); print_hex(CFG_ZIFENCEI); print("\n");
+    print(" GXF="); print_hex(CFG_GXF); print(" ZIFENCEI="); print_hex(CFG_ZIFENCEI);
+    print(" ZICNTR="); print_hex(CFG_ZICNTR); print("\n");
 
     // The base CSRs are always there.
     print("[base]\n");
@@ -232,6 +236,13 @@ int main(void) {
                          : "=r"(v) : "r"(0x6u) : "memory");
         check("  mte_ctrl SYNC|STRICT", v & 0x6u, CFG_EMTE ? 0x6u : 0u);
     }
+
+    // Zicntr: the counters and mcounteren (counter_test checks what they count).
+    print("[Zicntr]\n");
+    CSR(0x306, CFG_ZICNTR);
+    CSR(0xB00, CFG_ZICNTR); CSR(0xB80, CFG_ZICNTR); CSR(0xB02, CFG_ZICNTR); CSR(0xB82, CFG_ZICNTR);
+    CSR(0xC00, CFG_ZICNTR); CSR(0xC01, CFG_ZICNTR); CSR(0xC02, CFG_ZICNTR);
+    CSR(0xC80, CFG_ZICNTR); CSR(0xC81, CFG_ZICNTR); CSR(0xC82, CFG_ZICNTR);
 
     print("[APRR/SPRR]\n");
     CSR(0x7CF, CFG_APRR);
