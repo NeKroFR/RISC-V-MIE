@@ -50,6 +50,7 @@ module csr_unit
     input  logic [63:0] mtime,
     input  logic        is_wfi,
     output logic        irq_take,   // take an interrupt instead of this instruction (into exc_valid)
+    output logic [4:0]  irq_cause,  // its code (11/3/7); riscv_cpu feeds it back as trap_cause
     output logic        wfi_wake,   // some interrupt is pending and enabled in mie (WFI completes)
 
     output logic [31:0] pmpcfg0_out,
@@ -194,17 +195,27 @@ module csr_unit
     assign wfi_wake = |pend;
     assign irq_take = ENABLE_IRQ & (|pend) & (mstatus[3] | (priv_mode == 2'b00))
                     & ~G_on & ~stall & ~is_wfi;
-    logic [3:0] irq_code;
-    assign irq_code = pend[2] ? 4'd11 : (pend[0] ? 4'd3 : 4'd7);
+    assign irq_cause = pend[2] ? 5'd11 : (pend[0] ? 5'd3 : 5'd7);
 
     logic [63:0] mcycle, minstret;
     logic [2:0]  mcounteren;
     logic        inhibit_cy, inhibit_ir;
-    logic        retire;
-    assign retire = ~stall & ~exc_valid;
     logic [63:0] mcycle_inc, minstret_inc;
+    // Next values are built from early signals only (decode, ~stall, the CSR operand); the
+    // late exc_valid is the single last select (as for the other CSRs, perf C14): an exception
+    // suppresses the counter write and the retire, while mcycle still counts the clock.
     assign mcycle_inc   = mcycle + {63'b0, ~G_on & ~inhibit_cy};
-    assign minstret_inc = minstret + {63'b0, retire & ~G_on & ~inhibit_ir};
+    assign minstret_inc = minstret + {63'b0, ~stall & ~G_on & ~inhibit_ir};   // if it retires
+    logic        wr_cy_lo, wr_cy_hi, wr_ir_lo, wr_ir_hi;
+    assign wr_cy_lo = ENABLE_ZICNTR & csr_go & (csr_addr == 12'hB00);
+    assign wr_cy_hi = ENABLE_ZICNTR & csr_go & (csr_addr == 12'hB80);
+    assign wr_ir_lo = ENABLE_ZICNTR & csr_go & (csr_addr == 12'hB02);
+    assign wr_ir_hi = ENABLE_ZICNTR & csr_go & (csr_addr == 12'hB82);
+    logic [63:0] mcycle_wr, minstret_wr;   // the no-exception next values
+    assign mcycle_wr   = wr_cy_lo ? {mcycle_inc[63:32], csr_new_val}
+                       : (wr_cy_hi ? {csr_new_val, mcycle_inc[31:0]} : mcycle_inc);
+    assign minstret_wr = wr_ir_lo ? {minstret_inc[63:32], csr_new_val}
+                       : (wr_ir_hi ? {csr_new_val, minstret_inc[31:0]} : minstret_inc);
     assign mcounteren_out = ENABLE_ZICNTR ? mcounteren : 3'b0;
 
     // misa (read-only; writes are ignored, which WARL allows): MXL = 1 (RV32), I and U always,
@@ -356,12 +367,8 @@ module csr_unit
     assign en_mie = ENABLE_IRQ & (csr_go & (csr_addr == 12'h304)) & ~exc_valid;
     logic en_mcountinhibit;
     assign en_mcountinhibit = ENABLE_ZICNTR & (csr_go & (csr_addr == 12'h320)) & ~exc_valid;
-    logic en_mcounteren, en_mcycle_lo, en_mcycle_hi, en_minstret_lo, en_minstret_hi;
+    logic en_mcounteren;
     assign en_mcounteren  = ENABLE_ZICNTR & (csr_go & (csr_addr == 12'h306)) & ~exc_valid;
-    assign en_mcycle_lo   = ENABLE_ZICNTR & (csr_go & (csr_addr == 12'hB00)) & ~exc_valid;
-    assign en_mcycle_hi   = ENABLE_ZICNTR & (csr_go & (csr_addr == 12'hB80)) & ~exc_valid;
-    assign en_minstret_lo = ENABLE_ZICNTR & (csr_go & (csr_addr == 12'hB02)) & ~exc_valid;
-    assign en_minstret_hi = ENABLE_ZICNTR & (csr_go & (csr_addr == 12'hB82)) & ~exc_valid;
 
     // APRR: free until locked (b31, sticky). Once locked the mask can only tighten (AND):
     // dropped permissions never come back.
@@ -395,9 +402,9 @@ module csr_unit
     assign en_mcause = exc_valid ? (go & ~g_trap) : (csr_go & (csr_addr == 12'h342));
     assign en_mtval  = exc_valid ? (go & ~g_trap) : (csr_go & (csr_addr == 12'h343));
     assign nx_mepc   = exc_valid ? pc_current : csr_new_val;
-    // An interrupt (never under G, so never g_double) records {1, code} and mtval 0.
-    assign nx_mcause = exc_valid ? (irq_take ? {1'b1, 27'b0, irq_code}
-                                             : {27'b0, g_double ? CAUSE_GXF_DOUBLE : trap_cause})
+    // An interrupt (never under G, so never g_double) records {1, code} and mtval 0; its
+    // code arrives as trap_cause (riscv_cpu selects it early), the top bit is irq_take.
+    assign nx_mcause = exc_valid ? {irq_take, 26'b0, g_double ? CAUSE_GXF_DOUBLE : trap_cause}
                                  : csr_new_val;
     assign nx_mtval  = exc_valid ? (irq_take ? 32'b0 : trap_val) : csr_new_val;
 
@@ -499,12 +506,8 @@ module csr_unit
         end else begin
             if (en_mie) mie_r <= {csr_new_val[11], csr_new_val[7], csr_new_val[3]};
             if (ENABLE_ZICNTR) begin
-                if (en_mcycle_lo)      mcycle <= {mcycle_inc[63:32], csr_new_val};
-                else if (en_mcycle_hi) mcycle <= {csr_new_val, mcycle_inc[31:0]};
-                else                   mcycle <= mcycle_inc;
-                if (en_minstret_lo)      minstret <= {minstret_inc[63:32], csr_new_val};
-                else if (en_minstret_hi) minstret <= {csr_new_val, minstret_inc[31:0]};
-                else                     minstret <= minstret_inc;
+                mcycle <= exc_valid ? mcycle_inc : mcycle_wr;
+                if (~exc_valid) minstret <= minstret_wr;
                 if (en_mcounteren)     mcounteren <= csr_new_val[2:0];
                 if (en_mcountinhibit) begin
                     inhibit_cy <= csr_new_val[0];

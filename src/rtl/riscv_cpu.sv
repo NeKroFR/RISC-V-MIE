@@ -440,6 +440,11 @@ module riscv_cpu
     assign late_cause  = (f_ktrr | f_pload) ? (f_ktrr ? CAUSE_KTRR : pload_cause)
                                             : (f_pstore ? pstore_cause : (f_mte ? CAUSE_MTE : 5'd0));
     assign trap_cause_merged = hi6 ? early_cause : late_cause;
+    // The cause csr_unit records: an interrupt's code (decided early, from registers and pins)
+    // rides on the early side of the same select, so it adds no depth after the late tiers.
+    // trap_cause_merged stays the synchronous cause the tier SVAs check.
+    logic [4:0] irq_cause, trap_cause_rec;
+    assign trap_cause_rec = (hi6 | irq_take) ? (irq_take ? irq_cause : early_cause) : late_cause;
 
     // mtval: misaligned target for instr-misalign; faulting (effective) address for
     // data-address / PMP / KTRR / APRR / EMTE; the auth-failing pointer for PAC; 0 for the
@@ -472,7 +477,7 @@ module riscv_cpu
         .stall(stall),
         .pc_current(pc),
         .pc_plus4(pc_plus4),
-        .trap_cause(trap_cause_merged),
+        .trap_cause(trap_cause_rec),
         .exc_valid(exc_valid),
         .trap_val(trap_val),
         .is_mret(is_mret),
@@ -492,7 +497,7 @@ module riscv_cpu
         .priv_mode(priv_mode),
         .mcounteren_out(mcounteren),
         .irq_msip(irq_msip), .irq_mtip(irq_mtip), .irq_meip(irq_meip), .mtime(mtime),
-        .is_wfi(is_wfi), .irq_take(irq_take), .wfi_wake(wfi_wake),
+        .is_wfi(is_wfi), .irq_take(irq_take), .irq_cause(irq_cause), .wfi_wake(wfi_wake),
         .pmpcfg0_out(pmpcfg0),
         .pmpaddr_out(pmpaddr),
         .pac_ia_key_out(pac_ia_key),
@@ -713,6 +718,9 @@ module riscv_cpu
     // fault => cause 0.
     assert property (@(posedge clk) disable iff (reset)
         exc_valid == (irq_take | hi9 | f_mte));
+    // The recorded cause is the interrupt's when one is taken, else the synchronous one.
+    assert property (@(posedge clk) disable iff (reset)
+        trap_cause_rec == (irq_take ? irq_cause : trap_cause_merged));
     // Interrupts: never in guarded mode, never mid-stall, never on WFI itself.
     assert property (@(posedge clk) disable iff (reset)
         irq_take |-> (~gxf_g & ~stall & ~is_wfi));

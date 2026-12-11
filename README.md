@@ -60,10 +60,10 @@ gates and flops, the MTE tag RAM counted as flops; relative numbers, not a real 
 
 | Profile | Contents | Cells | Logic levels |
 | ------- | -------- | ----: | -----------: |
-| `full` | everything | 105,509 | 40 |
-| `mcu` | RV32IM + Zifencei + Zicntr + interrupts, 4 PMP entries, KTRR | 42,491 | 39 |
-| `rv32im` | RV32IM | 36,958 | 37 |
-| `minimal` | RV32I + Zicsr, M/U modes | 15,789 | 36 |
+| `full` | everything | 105,644 | 40 |
+| `mcu` | RV32IM + Zifencei + Zicntr + interrupts, 4 PMP entries, KTRR | 42,987 | 39 |
+| `rv32im` | RV32IM | 36,973 | 37 |
+| `minimal` | RV32I + Zicsr, M/U modes | 15,804 | 36 |
 
 ```sh
 make test CONFIG=mcu        # the test suite on that build (programs that need more are skipped)
