@@ -55,7 +55,7 @@ elaboration with an error.
   regex tie-off variants go once profiles cover them.
 - **Programs:** `-march` comes from the profile (`rv32i_zicsr`, plus `m` with M).
 - **Tests:** each program lists what it needs in a `requires` file (e.g. `pac gxf`).
-  `run_tests.sh` skips a program whose needs aren't met and says why. A new `absent_test`
+  `run_tests.sh` skips a program whose needs aren't met and says why. A new `config_test`
   checks that every disabled feature's opcodes and CSRs trap illegal.
 - **C-model / KAT tests** run only if M / PAC is in.
 
@@ -63,7 +63,8 @@ elaboration with an error.
 
 1. Parameters plumbed through with defaults = today, every gate a constant. `make equiv` must
    prove the `full` build equal to the previous commit.
-2. Each feature's off path (decode, CSRs, state, faults), with `absent_test`.
+2. Each feature's off path (decode, CSRs, state, faults), with `config_test` and
+   `make config-sweep` (each feature off alone, and all off).
 3. `PMP_ENTRIES` (0..4): flat vectors in `pmp_unit`/`csr_unit`; `ys_pp.py` learns parameter
    bounds if needed.
 4. `misa` built from the parameters.

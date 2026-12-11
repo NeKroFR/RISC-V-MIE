@@ -1,0 +1,214 @@
+// config_test: the core's build-time configuration is what software sees.
+//
+// For every optional feature (devdocs/phases/phase-v2-1-config.md), a feature that is built
+// in must work: its opcodes and CSRs execute without trapping. A feature that is built
+// without must be absent: every one of its opcodes and CSRs (read or write) traps illegal
+// (cause 2), so software can't mistake it for present.
+//
+// The configuration under test comes in as CFG_* defines (CFG_CFLAGS in the Makefile); the
+// defaults are the full core. Built for rv32i so it runs on every configuration.
+#include <stdint.h>
+
+#ifndef CFG_M
+#define CFG_M 1
+#endif
+#ifndef CFG_PAC
+#define CFG_PAC 1
+#endif
+#ifndef CFG_KTRR
+#define CFG_KTRR 1
+#endif
+#ifndef CFG_PMP
+#define CFG_PMP 4            // PMP entries
+#endif
+#ifndef CFG_MTE
+#define CFG_MTE 1
+#endif
+#ifndef CFG_EMTE
+#define CFG_EMTE 1
+#endif
+#ifndef CFG_APRR
+#define CFG_APRR 1
+#endif
+#ifndef CFG_SPRR
+#define CFG_SPRR 1
+#endif
+#ifndef CFG_GXF
+#define CFG_GXF 1
+#endif
+
+#define UART_ADDR     (*(volatile uint32_t *)0x40000000)
+#define TRAP_MCAUSE   (*(volatile uint32_t *)0x80000100)   // written by start.s's handler
+
+#define NO_TRAP       0xFFFFFFFFu
+#define CAUSE_ILLEGAL 2u
+
+void *memcpy(void *dest, const void *src, uint32_t n) {
+    uint8_t *d = dest;
+    const uint8_t *s = src;
+    while (n--) *d++ = *s++;
+    return dest;
+}
+
+void print(const char *s) {
+    while (*s) UART_ADDR = *s++;
+}
+
+void print_hex(unsigned int x) {
+    const char h[] = "0123456789abcdef";
+    for (int i = 7; i >= 0; i--)
+        UART_ADDR = h[(x >> (i * 4)) & 0xf];
+}
+
+static int pass_count = 0;
+static int fail_count = 0;
+
+void check(const char *name, uint32_t got, uint32_t expected) {
+    print(name);
+    if (got == expected) {
+        print(" OK\n");
+        pass_count++;
+    } else {
+        print(" FAIL (got=0x");
+        print_hex(got);
+        print(" exp=0x");
+        print_hex(expected);
+        print(")\n");
+        fail_count++;
+    }
+}
+
+// Run one instruction and check whether it trapped: present -> no trap, absent -> illegal.
+// The trap handler records mcause and skips the instruction.
+#define PROBE(name, present, insn)                                                   \
+    do {                                                                             \
+        TRAP_MCAUSE = NO_TRAP;                                                       \
+        __asm__ volatile(insn ::: "t0", "t1", "memory");                             \
+        check(name, TRAP_MCAUSE, (present) ? NO_TRAP : CAUSE_ILLEGAL);               \
+    } while (0)
+
+// A CSR: read it; when the feature is absent, a write must trap as well. (Writes to present
+// CSRs are left to the feature's own tests: they change protection state.)
+#define CSR(addr, present)                                                           \
+    do {                                                                             \
+        PROBE("  csrr " #addr, present, "csrr t0, " #addr);                          \
+        if (!(present))                                                              \
+            PROBE("  csrw " #addr, 0, "csrw " #addr ", zero");                        \
+    } while (0)
+
+static volatile uint32_t dmem_word __attribute__((aligned(16)));
+
+#if CFG_GXF
+static volatile uint32_t guarded_ran;
+// Entered by genter (PC <- gxf_vec); leaves by gexit, back after the genter.
+void __attribute__((noinline)) guarded_stub(void) {
+    guarded_ran = 1;
+    __asm__ volatile(".insn r 0x5B, 0, 1, x0, x0, x0\n" ::: "memory");   // gexit
+}
+#endif
+
+int main(void) {
+    print("== config_test ==\n");
+    print("config: M="); print_hex(CFG_M); print(" PAC="); print_hex(CFG_PAC);
+    print(" KTRR="); print_hex(CFG_KTRR); print(" PMP="); print_hex(CFG_PMP);
+    print(" MTE="); print_hex(CFG_MTE); print(" EMTE="); print_hex(CFG_EMTE);
+    print(" APRR="); print_hex(CFG_APRR); print(" SPRR="); print_hex(CFG_SPRR);
+    print(" GXF="); print_hex(CFG_GXF); print("\n");
+
+    // The base CSRs are always there.
+    print("[base]\n");
+    CSR(0x300, 1);   // mstatus
+    CSR(0x305, 1);   // mtvec
+    CSR(0x341, 1);   // mepc
+
+    // RV32M: all eight funct3 under funct7 = 0000001.
+    print("[M]\n");
+    PROBE("  mul",    CFG_M, ".insn r 0x33, 0, 1, t0, t0, t0");
+    PROBE("  mulh",   CFG_M, ".insn r 0x33, 1, 1, t0, t0, t0");
+    PROBE("  mulhsu", CFG_M, ".insn r 0x33, 2, 1, t0, t0, t0");
+    PROBE("  mulhu",  CFG_M, ".insn r 0x33, 3, 1, t0, t0, t0");
+    PROBE("  div",    CFG_M, ".insn r 0x33, 4, 1, t0, t0, t0");
+    PROBE("  divu",   CFG_M, ".insn r 0x33, 5, 1, t0, t0, t0");
+    PROBE("  rem",    CFG_M, ".insn r 0x33, 6, 1, t0, t0, t0");
+    PROBE("  remu",   CFG_M, ".insn r 0x33, 7, 1, t0, t0, t0");
+
+    // PAC (custom-0). Present: the sign ops run (an AUT would fault on a mismatch, cause 18,
+    // which pac_test covers). Absent: sign and auth, both keys, all trap.
+    print("[PAC]\n");
+    PROBE("  pacia", CFG_PAC, ".insn r 0x0B, 0, 0, t0, t0, t1");
+    PROBE("  pacda", CFG_PAC, ".insn r 0x0B, 1, 0, t0, t0, t1");
+    if (!CFG_PAC) {
+        PROBE("  autia", 0, ".insn r 0x0B, 0, 1, t0, t0, t1");
+        PROBE("  autda", 0, ".insn r 0x0B, 1, 1, t0, t0, t1");
+    }
+    CSR(0x7C0, CFG_PAC); CSR(0x7C1, CFG_PAC); CSR(0x7C2, CFG_PAC); CSR(0x7C3, CFG_PAC);
+    CSR(0x7C4, CFG_PAC); CSR(0x7C5, CFG_PAC); CSR(0x7C6, CFG_PAC); CSR(0x7C7, CFG_PAC);
+
+    print("[KTRR]\n");
+    CSR(0x7C8, CFG_KTRR); CSR(0x7C9, CFG_KTRR); CSR(0x7CA, CFG_KTRR);
+
+    print("[PMP]\n");
+    CSR(0x3A0, CFG_PMP > 0);
+    CSR(0x3B0, CFG_PMP > 0); CSR(0x3B1, CFG_PMP > 1);
+    CSR(0x3B2, CFG_PMP > 2); CSR(0x3B3, CFG_PMP > 3);
+
+    // MTE (custom-1). IRG and LDG (on a DMEM word) are harmless with MTE disabled at runtime;
+    // STG is probed only when absent (present, it may recolor a granule).
+    print("[MTE]\n");
+    {
+        uint32_t p = (uint32_t)&dmem_word;
+        TRAP_MCAUSE = NO_TRAP;
+        __asm__ volatile("mv t1, %0\n.insn r 0x2B, 0, 0, t0, t1, x0" :: "r"(p) : "t0", "t1", "memory");
+        check("  irg", TRAP_MCAUSE, CFG_MTE ? NO_TRAP : CAUSE_ILLEGAL);
+        TRAP_MCAUSE = NO_TRAP;
+        __asm__ volatile("mv t1, %0\n.insn r 0x2B, 2, 0, t0, t1, x0" :: "r"(p) : "t0", "t1", "memory");
+        check("  ldg", TRAP_MCAUSE, CFG_MTE ? NO_TRAP : CAUSE_ILLEGAL);
+        if (!CFG_MTE) {
+            TRAP_MCAUSE = NO_TRAP;
+            __asm__ volatile("mv t1, %0\n.insn r 0x2B, 1, 0, x0, t1, x0" :: "r"(p) : "t0", "t1", "memory");
+            check("  stg", TRAP_MCAUSE, CAUSE_ILLEGAL);
+        }
+    }
+    CSR(0x7CB, CFG_MTE); CSR(0x7CC, CFG_MTE); CSR(0x7CD, CFG_MTE); CSR(0x7CE, CFG_MTE);
+
+    // EMTE lives in mte_ctrl: SYNC (b1) and STRICT (b2) stick only when it is built in.
+    // EN stays 0, so no access is checked while the bits are set.
+    if (CFG_MTE) {
+        print("[EMTE]\n");
+        uint32_t v;
+        __asm__ volatile("csrw 0x7CB, %1\ncsrr %0, 0x7CB\ncsrw 0x7CB, zero"
+                         : "=r"(v) : "r"(0x6u) : "memory");
+        check("  mte_ctrl SYNC|STRICT", v & 0x6u, CFG_EMTE ? 0x6u : 0u);
+    }
+
+    print("[APRR/SPRR]\n");
+    CSR(0x7CF, CFG_APRR);
+    CSR(0x7D0, CFG_SPRR);
+
+    // GXF (custom-2). Present: genter runs a stub that gexits back. (gexit and gret outside a
+    // guarded context are illegal even when GXF is built in; gxf_test covers them.)
+    print("[GXF]\n");
+#if CFG_GXF
+    {
+        __asm__ volatile("csrw 0x7D1, %0" :: "r"((uint32_t)&guarded_stub));
+        guarded_ran = 0;
+        TRAP_MCAUSE = NO_TRAP;
+        __asm__ volatile(".insn r 0x5B, 0, 0, x0, x0, x0\n"
+            ::: "ra", "t0", "t1", "t2", "t3", "t4", "t5", "t6",
+                "a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7", "memory");
+        check("  genter", TRAP_MCAUSE, NO_TRAP);
+        check("  guarded stub ran", guarded_ran, 1);
+    }
+#else
+    PROBE("  genter", 0, ".insn r 0x5B, 0, 0, x0, x0, x0");
+    PROBE("  gexit",  0, ".insn r 0x5B, 0, 1, x0, x0, x0");
+    PROBE("  gret",   0, ".insn r 0x5B, 0, 2, x0, x0, x0");
+#endif
+    CSR(0x7D1, CFG_GXF); CSR(0x7D2, CFG_GXF); CSR(0x7D3, CFG_GXF); CSR(0x7D4, CFG_GXF);
+    CSR(0x7D5, CFG_GXF); CSR(0x7D6, CFG_GXF); CSR(0x7D7, CFG_GXF);
+
+    print("\n");
+    print_hex(pass_count); print(" passed, ");
+    print_hex(fail_count); print(" failed\n");
+    return fail_count;
+}

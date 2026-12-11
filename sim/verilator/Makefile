@@ -5,7 +5,12 @@ RTL_DIR    = ../../src/rtl
 V_PKGS     = $(RTL_DIR)/mie_pkg.sv
 V_SOURCES  = $(V_PKGS) $(filter-out $(V_PKGS),$(shell find $(RTL_DIR) -name '*.sv' | sort))
 
-VERILATOR_FLAGS = -Wall --cc --exe --build -j 0 --assert \
+# Core configuration (riscv_cpu parameters), e.g. VPARAMS="-GENABLE_PAC=0 -GENABLE_GXF=0".
+# Give each configuration its own OBJ_DIR so builds don't overwrite each other.
+VPARAMS ?=
+OBJ_DIR ?= obj_dir
+
+VERILATOR_FLAGS = -Wall --cc --exe --build -j 0 --assert --Mdir $(OBJ_DIR) $(VPARAMS) \
                   --top-module $(TOP_MODULE) \
                   -Wno-DECLFILENAME \
                   -Wno-WIDTHEXPAND \
@@ -22,9 +27,9 @@ build:
 
 sim: build
 	@echo "Simulation running..."
-	./obj_dir/V$(TOP_MODULE)
+	./$(OBJ_DIR)/V$(TOP_MODULE)
 
 clean:
-	rm -rf obj_dir/ *.vcd *.hex
+	rm -rf obj_dir/ obj_dir_*/ *.vcd *.hex
 
 .PHONY: build sim clean

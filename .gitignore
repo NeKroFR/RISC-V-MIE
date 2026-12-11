@@ -1,4 +1,5 @@
 sim/verilator/obj_dir/
+sim/verilator/obj_dir_*/
 sim/verilator/kat/obj_dir/
 sim/verilator/muldiv/obj_dir/
 programs/riscv-tests/build/
@@ -6,6 +7,7 @@ programs/riscv-tests/build/
 *.hex
 *.elf
 *.o
+programs/*/cfg.stamp
 .synth_work/
 .synth_top/
 .synth_eq/

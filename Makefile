@@ -6,6 +6,7 @@ help:
 	@echo "RISC-V-MIE make targets:"
 	@echo "  sim           Build PROGRAM and run it under Verilator (this is 'all', the default)"
 	@echo "  test          Build+run every programs/* under Verilator; pass/fail as a real exit code"
+	@echo "  config-sweep  Build the core with each feature off (and all off), run config_test on each"
 	@echo "  bench         Cycle-count regression check vs scripts/bench_baseline.txt"
 	@echo "  bench-regen   Rewrite the bench baseline from the current cycle counts"
 	@echo "  synth         Per-module logic depth via yosys 'ltp' (needs 'pip install yowasp-yosys')"
@@ -37,6 +38,11 @@ sim: build-program
 
 test:
 	@bash scripts/run_tests.sh $(T)
+
+# One Verilator build per configuration (a few minutes): built-in features work, built-out
+# ones trap illegal. C=<name ...> restricts it (names in scripts/config_sweep.sh).
+config-sweep:
+	@bash scripts/config_sweep.sh $(C)
 
 bench:
 	@bash scripts/bench.sh $(T)
@@ -78,4 +84,4 @@ clean:
 	rm -rf .synth_work .synth_top
 	cd sim/verilator && make clean
 
-.PHONY: all help build-program sim test bench bench-regen synth synth-top opbench profile equiv equiv-selftest diagrams clean
+.PHONY: all help build-program sim test config-sweep bench bench-regen synth synth-top opbench profile equiv equiv-selftest diagrams clean

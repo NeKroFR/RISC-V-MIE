@@ -128,6 +128,7 @@ Drop-to-U-mode via the `mret` trick (`programs/pac_test/main.c drop_to_umode`).
 make PROGRAM=programs/<name> sim   # build + run one program interactively (UART on stdio)
 make test                          # run all self-checking programs, exit 0 iff all pass
 make test T=<name>                 # run one self-checking program
+make config-sweep                  # config_test on every one-feature-off build, and all-off
 make bench                         # cycle-count regression vs scripts/bench_baseline.txt, >5% fails
 make bench-regen                   # regenerate the baseline (only for an intentional cycle-count change)
 ```
@@ -147,6 +148,13 @@ The muldiv differential test (`sim/verilator/muldiv/`) runs next: `muldiv_unit` 
 model of RV32M (2.7M ops, about 30 s), including the exact documented latency of every op. Run
 it alone with `make test T=muldiv_ref`, or longer with `make -C sim/verilator/muldiv run
 N=3000000`. A latency change must update `MUL_LAT`/`DIV_LAT` in its Makefile.
+
+The core is configurable (`ENABLE_*`, `PMP_ENTRIES` on `Top`; devdocs/phases/phase-v2-1-config.md).
+`programs/config_test` checks that the build is what software sees: a built-in feature's
+opcodes and CSRs run, a built-out one's trap illegal (cause 2). It takes the configuration as
+`CFG_*` defines (`CFG_CFLAGS`, default the full core), so `make test` runs it on `full`;
+`make config-sweep` (`scripts/config_sweep.sh`) builds the sim once per configuration
+(`VPARAMS="-G..."`, its own `OBJ_DIR`) and runs it on each. Change a feature's off path, run it.
 
 Toolchain: `riscv64-unknown-elf-gcc -march=rv32im_zicsr -mabi=ilp32 -ffreestanding -nostdlib
 -Os -mno-relax`; `objcopy -O verilog` → `imem.hex`/`dmem.hex`. Verilator 5.020.
