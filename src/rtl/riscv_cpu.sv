@@ -44,7 +44,13 @@ module riscv_cpu
     input  logic        irq_msip,   // software interrupt pending
     input  logic        irq_mtip,   // timer interrupt pending (mtime >= mtimecmp)
     input  logic        irq_meip,   // external interrupt pending
-    input  logic [63:0] mtime
+    input  logic [63:0] mtime,
+    // Entropy source (Zkr seed CSR): the SoC's state (00 BIST, 01 WAIT, 10 ES16, 11 DEAD) and 16
+    // bits valid in ES16; es_take pulses when an instruction consumed them. Unused without
+    // ENABLE_ZKR.
+    input  logic [1:0]  es_opst,
+    input  logic [15:0] es_entropy,
+    output logic        es_take
 );
     // Configuration checks: a nonsensical combination stops elaboration, in every tool.
     if (ENABLE_EMTE && !ENABLE_MTE) begin : g_cfg_emte
@@ -302,6 +308,8 @@ module riscv_cpu
     logic mte_en;
     logic [31:0] data_addr_eff;
     assign mte_en = mte_ctrl[0];
+
+    assign es_take = 1'b0;
     assign data_addr_eff = mte_en ? (agu_addr & ~mie_pkg::MTE_TAG_MASK) : agu_addr;
 
     // A2: STG recolors a granule -- like a store, it must have write permission to it (ARM

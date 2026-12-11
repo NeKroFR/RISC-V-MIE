@@ -35,6 +35,7 @@ module Top #(
     logic        clint_sel, irq_msip, irq_mtip, irq_meip;
     logic [31:0] clint_rdata;
     logic [63:0] mtime;
+    logic        es_take;      // entropy source: the core consumed its 16 bits (Zkr seed)
 
     logic [31:0] pc, instr, instr_next, mem_addr, mem_wdata, mem_rdata;
     logic [3:0]  mem_be;
@@ -169,6 +170,9 @@ module Top #(
         .irq_msip(irq_msip),
         .irq_mtip(irq_mtip),
         .irq_meip(irq_meip),
-        .mtime(mtime)
+        .mtime(mtime),
+        .es_opst(2'b00),
+        .es_entropy(16'b0),
+        .es_take(es_take)
     );
 endmodule
