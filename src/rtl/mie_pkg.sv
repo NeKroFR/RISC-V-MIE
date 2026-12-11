@@ -28,6 +28,16 @@ package mie_pkg;
     localparam logic [11:0] CSR_MTE_FAULT_ADDR = 12'h7CE;
     localparam logic [11:0] CSR_APRR = 12'h7CF;
     localparam logic [11:0] CSR_SPRR = 12'h7D0;
+    // APRR masks for PMP entries 4-7, 8-11, 12-15 (with more than 4 entries)
+    localparam logic [11:0] CSR_APRR1 = 12'h7D8;
+    localparam logic [11:0] CSR_APRR2 = 12'h7D9;
+    localparam logic [11:0] CSR_APRR3 = 12'h7DA;
+
+    // Physical PMP entries for PMP_ENTRIES = n: 4, 8 or 16 (the match tree wants a power of
+    // two; entries past n are tied OFF).
+    function automatic int pmp_np(input int n);
+        return (n <= 4) ? 4 : ((n <= 8) ? 8 : 16);
+    endfunction
     localparam logic [11:0] CSR_GXF_VEC = 12'h7D1;
     localparam logic [11:0] CSR_GXF_RET = 12'h7D2;
     localparam logic [11:0] CSR_GXF_CTRL = 12'h7D3;
@@ -60,12 +70,13 @@ package mie_pkg;
         return (addr == 12'h300) || (addr == 12'h301)      // mstatus, misa
              || (addr == 12'h304) || (addr == 12'h305)      // mie, mtvec
              || (addr >= 12'h340 && addr <= 12'h344)         // mscratch, mepc, mcause, mtval, mip
-             || (pmp_n > 0 && addr == 12'h3A0)               // pmpcfg0
+             || (addr >= 12'h3A0 && addr < 12'(12'h3A0 + (pmp_n + 3) / 4)) // pmpcfg0..3
              || (addr >= 12'h3B0 && addr < 12'(12'h3B0 + pmp_n)) // pmpaddr0..pmp_n-1
              || (pac  && addr >= 12'h7C0 && addr <= 12'h7C7) // PAC keys
              || (ktrr && addr >= 12'h7C8 && addr <= 12'h7CA) // KTRR base/limit/lock
              || (mte  && addr >= CSR_MTE_CTRL && addr <= CSR_MTE_FAULT_ADDR)
              || (aprr && addr == CSR_APRR)
+             || (aprr && addr >= CSR_APRR1 && addr < 12'(CSR_APRR1 + (pmp_n - 1) / 4)) // aprr1..3
              || (sprr && addr == CSR_SPRR)
              || (gxf  && addr >= CSR_GXF_VEC && addr <= CSR_GXF_TVAL)
              || (zicntr && (addr == 12'h306                         // mcounteren
@@ -81,14 +92,20 @@ package mie_pkg;
     // gxf_ctrl.PROTECT is set, access from outside a guarded context (G=0) is illegal.
     // Includes the PMP base and mte_seed, not just the overlays, so a post-PROTECT kernel
     // can't rewrite an unlocked PMP entry or reseed the tag RNG (audit F3).
-    function automatic logic is_guarded_csr(input logic [11:0] addr);
+    // The CSRs of PMP entries 4-15 (pmpcfg1-3, pmpaddr4-15, aprr1-3) are guarded where they
+    // exist; where they don't they stay unknown CSRs (illegal instruction), as before.
+    function automatic logic is_guarded_csr(input logic [11:0] addr, input int pmp_n,
+                                            input bit aprr);
         return (addr >= 12'h7C0 && addr <= 12'h7C7)  // PAC keys
              || (addr == 12'h7CA)                     // ktrr_lock
              || (addr == 12'h3A0)                     // pmpcfg0
              || (addr >= 12'h3B0 && addr <= 12'h3B3)  // pmpaddr0-3
+             || (addr >= 12'h3A1 && addr < 12'(12'h3A0 + (pmp_n + 3) / 4))  // pmpcfg1-3
+             || (addr >= 12'h3B4 && addr < 12'(12'h3B0 + pmp_n))           // pmpaddr4-15
              || (addr == CSR_MTE_CTRL)
              || (addr == CSR_MTE_SEED)
              || (addr == CSR_APRR)
+             || (aprr && addr >= CSR_APRR1 && addr < 12'(CSR_APRR1 + (pmp_n - 1) / 4)) // aprr1-3
              || (addr == CSR_SPRR)
              // gxf_ret holds genter's saved return PC + priv. It has no software write path,
              // and after PROTECT plain M-mode can't read it either: like the other GXF state

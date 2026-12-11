@@ -33,7 +33,7 @@ MUTANTS=(
   "pmp: U-mode no-match allowed|pmp_unit|assign u_nomatch_d = (data_priv == 2'b00) & any_active;|assign u_nomatch_d = 1'b0;"
   "lock: SPRR writable when locked|csr_unit|& ~sprr[30]) & ~exc_valid|) & ~exc_valid"
   "lock: APRR can widen when locked|csr_unit|aprr[11:0] & csr_new_val[11:0]|csr_new_val[11:0]"
-  "lock: PMP TOR base writable|csr_unit|(pmpcfg0[15] & (pmpcfg0[12:11] == 2'b01))|1'b0"
+  "lock: PMP TOR base writable|csr_unit|(pmpcfg_m[8*(i+1)+7] & (pmpcfg_m[8*(i+1)+3 +: 2] == 2'b01))|1'b0"
   "gxf: guarded trap writes mstatus|csr_unit|assign en_mstatus = exc_valid ? (go & ~g_trap)|assign en_mstatus = exc_valid ? (go)"
 )
 

@@ -5,6 +5,8 @@ module csr_unit
     // synthesis drops them) and reads 0; its CSR addresses trap upstream (is_known_csr).
     parameter bit ENABLE_M    = 1'b1,
     parameter int PMP_ENTRIES = 4,
+    // Physical PMP entries (4, 8 or 16; mie_pkg::pmp_np). riscv_cpu passes it.
+    parameter int NPP = (PMP_ENTRIES <= 4) ? 4 : ((PMP_ENTRIES <= 8) ? 8 : 16),
     parameter bit ENABLE_PAC  = 1'b1,
     parameter bit ENABLE_KTRR = 1'b1,
     parameter bit ENABLE_MTE  = 1'b1,
@@ -54,8 +56,8 @@ module csr_unit
     output logic [4:0]  irq_cause,  // its code (11/3/7); riscv_cpu feeds it back as trap_cause
     output logic        wfi_wake,   // some interrupt is pending and enabled in mie (WFI completes)
 
-    output logic [31:0] pmpcfg0_out,
-    output logic [31:0] pmpaddr_out [4],
+    output logic [8*NPP-1:0]  pmpcfg_out,    // one byte per entry
+    output logic [32*NPP-1:0] pmpaddr_out,   // pmpaddr0..NPP-1
 
     output logic [127:0] pac_ia_key_out,
     output logic [127:0] pac_da_key_out,
@@ -65,7 +67,7 @@ module csr_unit
     output logic        ktrr_locked_out,
 
     // APRR (Phase 3)
-    output logic [31:0] aprr_out,
+    output logic [3*NPP-1:0]  aprr_mask_out, // {X,W,R} per entry, all-pass = 1s
 
     // SPRR (Phase 4)
     output logic [31:0] sprr_out,
@@ -94,8 +96,11 @@ module csr_unit
     logic [31:0] mcause;
     logic [31:0] mtval;
 
-    logic [31:0] pmpcfg0;
-    logic [31:0] pmpaddr [4];
+    // PMP: up to 16 entries. pmpcfg0 holds entries 0-3, pmpcfg1..3 entries 4-15. Entries
+    // past PMP_ENTRIES are never written and reach nothing (their reads and outputs are tied
+    // off below), so synthesis drops them.
+    logic [31:0] pmpcfg0, pmpcfg1, pmpcfg2, pmpcfg3;
+    logic [31:0] pmpaddr [16];
 
     // PAC keys: 128 bits each, split across 4 CSRs
     // k0 = {[1],[0]} (core key), w0 = {[3],[2]} (whitening key)
@@ -107,9 +112,16 @@ module csr_unit
     logic [31:0] ktrr_limit;    // 0x7C9
     logic        ktrr_locked;   // 0x7CA bit 0
 
-    // APRR (Phase 3): b[11:0] = 4 entries x {X,W,R} at [3i+2:3i], b31 LOCK
+    // APRR (Phase 3): b[11:0] = 4 entries x {X,W,R} at [3i+2:3i], b31 LOCK. aprr1..3
+    // (0x7D8-0x7DA) hold entries 4-7, 8-11, 12-15 the same way, under aprr's LOCK.
     logic [31:0] aprr;          // 0x7CF
-    assign aprr_out = ENABLE_APRR ? aprr : 32'h0000_0FFF;   // without APRR: all-pass
+    logic [11:0] aprr_hi [3];   // 0x7D8-0x7DA
+    logic [47:0] aprr_all;
+    assign aprr_all = {aprr_hi[2], aprr_hi[1], aprr_hi[0], aprr[11:0]};
+    // Without APRR (or past the built entries): all-pass.
+    for (genvar k = 0; k < NPP; k++) begin : g_aprr_mask
+        assign aprr_mask_out[3*k +: 3] = (ENABLE_APRR && k < PMP_ENTRIES) ? aprr_all[3*k +: 3] : 3'b111;
+    end
 
     // SPRR (Phase 4): b[23:0] = 8-entry {X,W,R} LUT at [3c+2:3c], b30 LOCK, b31 EN
     logic [31:0] sprr;          // 0x7D0
@@ -150,13 +162,19 @@ module csr_unit
     // Entries past PMP_ENTRIES don't exist: their pmpcfg0 bytes read 0 and are not writable
     // (WARL), their pmpaddr reads 0 (and traps as an unknown CSR), so pmp_unit sees them OFF.
     // With no entries at all U-mode is unrestricted, as for a core without PMP.
-    function automatic logic [31:0] pmp_cfg_mask(input int n);
-        for (int k = 0; k < 4; k++) pmp_cfg_mask[8*k +: 8] = (k < n) ? 8'hFF : 8'h00;
+    function automatic logic [127:0] pmp_cfg_mask(input int n);
+        for (int k = 0; k < 16; k++) pmp_cfg_mask[8*k +: 8] = (k < n) ? 8'hFF : 8'h00;
     endfunction
-    localparam logic [31:0] PMP_CFG_MASK = pmp_cfg_mask(PMP_ENTRIES);
-    assign pmpcfg0_out = pmpcfg0 & PMP_CFG_MASK;
-    for (genvar k = 0; k < 4; k++) begin : g_pmpaddr_out
-        assign pmpaddr_out[k] = (k < PMP_ENTRIES) ? pmpaddr[k] : 32'b0;
+    localparam logic [127:0] PMP_CFG_MASK = pmp_cfg_mask(PMP_ENTRIES);
+    logic [127:0] pmpcfg_m;   // the configuration as it exists: absent entries read 0 (OFF)
+    assign pmpcfg_m   = {pmpcfg3, pmpcfg2, pmpcfg1, pmpcfg0} & PMP_CFG_MASK;
+    assign pmpcfg_out = pmpcfg_m[8*NPP-1:0];
+    logic [31:0] pmpaddr_m [16];
+    for (genvar k = 0; k < 16; k++) begin : g_pmpaddr_m
+        assign pmpaddr_m[k] = (k < PMP_ENTRIES) ? pmpaddr[k] : 32'b0;
+    end
+    for (genvar k = 0; k < NPP; k++) begin : g_pmpaddr_out
+        assign pmpaddr_out[32*k +: 32] = pmpaddr_m[k];
     end
     assign pac_ia_key_out = ENABLE_PAC ? {pac_ia_key[3], pac_ia_key[2], pac_ia_key[1], pac_ia_key[0]} : 128'b0;
     assign pac_da_key_out = ENABLE_PAC ? {pac_da_key[3], pac_da_key[2], pac_da_key[1], pac_da_key[0]} : 128'b0;
@@ -240,11 +258,29 @@ module csr_unit
             12'h341: csr_rdata = mepc;
             12'h342: csr_rdata = mcause;
             12'h343: csr_rdata = mtval;
-            12'h3A0: csr_rdata = pmpcfg0_out;
-            12'h3B0: csr_rdata = pmpaddr_out[0];
-            12'h3B1: csr_rdata = pmpaddr_out[1];
-            12'h3B2: csr_rdata = pmpaddr_out[2];
-            12'h3B3: csr_rdata = pmpaddr_out[3];
+            12'h3A0: csr_rdata = pmpcfg_m[31:0];
+            12'h3A1: csr_rdata = pmpcfg_m[63:32];
+            12'h3A2: csr_rdata = pmpcfg_m[95:64];
+            12'h3A3: csr_rdata = pmpcfg_m[127:96];
+            12'h3B0: csr_rdata = pmpaddr_m[0];
+            12'h3B1: csr_rdata = pmpaddr_m[1];
+            12'h3B2: csr_rdata = pmpaddr_m[2];
+            12'h3B3: csr_rdata = pmpaddr_m[3];
+            12'h3B4: csr_rdata = pmpaddr_m[4];
+            12'h3B5: csr_rdata = pmpaddr_m[5];
+            12'h3B6: csr_rdata = pmpaddr_m[6];
+            12'h3B7: csr_rdata = pmpaddr_m[7];
+            12'h3B8: csr_rdata = pmpaddr_m[8];
+            12'h3B9: csr_rdata = pmpaddr_m[9];
+            12'h3BA: csr_rdata = pmpaddr_m[10];
+            12'h3BB: csr_rdata = pmpaddr_m[11];
+            12'h3BC: csr_rdata = pmpaddr_m[12];
+            12'h3BD: csr_rdata = pmpaddr_m[13];
+            12'h3BE: csr_rdata = pmpaddr_m[14];
+            12'h3BF: csr_rdata = pmpaddr_m[15];
+            CSR_APRR1: csr_rdata = (ENABLE_APRR && PMP_ENTRIES > 4)  ? {20'b0, aprr_hi[0]} : 32'b0;
+            CSR_APRR2: csr_rdata = (ENABLE_APRR && PMP_ENTRIES > 8)  ? {20'b0, aprr_hi[1]} : 32'b0;
+            CSR_APRR3: csr_rdata = (ENABLE_APRR && PMP_ENTRIES > 12) ? {20'b0, aprr_hi[2]} : 32'b0;
             12'h7C0: csr_rdata = ENABLE_PAC ? pac_ia_key[0] : 32'b0;
             12'h7C1: csr_rdata = ENABLE_PAC ? pac_ia_key[1] : 32'b0;
             12'h7C2: csr_rdata = ENABLE_PAC ? pac_ia_key[2] : 32'b0;
@@ -332,21 +368,31 @@ module csr_unit
     // Software write enables: (early part) & ~exc_valid. Lock checks are part of the early term.
     logic en_mtvec, en_mscratch, en_ktrr_base, en_ktrr_limit, en_ktrr_locked;
     logic en_aprr, en_sprr, en_mte_ctrl, en_mte_seed, en_gxf_vec, en_gxf_tvec, en_gxf_protect;
-    logic [3:0] en_pmpcfg, en_pmpaddr, en_iakey, en_dakey;
-    logic [3:0] pmpaddr_locked;
+    logic [3:0]  en_iakey, en_dakey;
+    logic [15:0] en_pmpcfg, en_pmpaddr, pmpaddr_locked;
+    logic [2:0]  en_aprr_hi;
     // pmpaddr[i] is read-only when entry i is locked, or when entry i+1 is a locked TOR
-    // entry (its base is pmpaddr[i]).
-    assign pmpaddr_locked[0] = pmpcfg0[7]  | (pmpcfg0[15] & (pmpcfg0[12:11] == 2'b01));
-    assign pmpaddr_locked[1] = pmpcfg0[15] | (pmpcfg0[23] & (pmpcfg0[20:19] == 2'b01));
-    assign pmpaddr_locked[2] = pmpcfg0[23] | (pmpcfg0[31] & (pmpcfg0[28:27] == 2'b01));
-    assign pmpaddr_locked[3] = pmpcfg0[31];
+    // entry (its base is pmpaddr[i]). From the masked config: an absent entry is never locked.
+    for (genvar i = 0; i < 16; i++) begin : g_pmp_lock
+        if (i < 15) begin : g_next
+            assign pmpaddr_locked[i] = pmpcfg_m[8*i+7]
+                                     | (pmpcfg_m[8*(i+1)+7] & (pmpcfg_m[8*(i+1)+3 +: 2] == 2'b01));
+        end else begin : g_last
+            assign pmpaddr_locked[i] = pmpcfg_m[8*i+7];
+        end
+        // PMP config: locked bytes are read-only (byte i%4 of pmpcfg(i/4)).
+        assign en_pmpcfg[i]  = (i < PMP_ENTRIES)
+                             & (csr_go & (csr_addr == 12'(12'h3A0 + i / 4)) & ~pmpcfg_m[8*i+7]) & ~exc_valid;
+        assign en_pmpaddr[i] = (i < PMP_ENTRIES) & (csr_go & (csr_addr == 12'(12'h3B0 + i)) & ~pmpaddr_locked[i]) & ~exc_valid;
+    end
+    for (genvar k = 0; k < 3; k++) begin : g_aprr_hi_en
+        assign en_aprr_hi[k] = (ENABLE_APRR && PMP_ENTRIES > 4 * (k + 1))
+                             & (csr_go & (csr_addr == 12'(CSR_APRR1 + k))) & ~exc_valid;
+    end
 
     assign en_mtvec       = (csr_go & (csr_addr == 12'h305)) & ~exc_valid;
     assign en_mscratch    = (csr_go & (csr_addr == 12'h340)) & ~exc_valid;
     for (genvar i = 0; i < 4; i++) begin : g_csr_en
-        // PMP config: locked bytes are read-only.
-        assign en_pmpcfg[i]  = (i < PMP_ENTRIES) & (csr_go & (csr_addr == 12'h3A0) & ~pmpcfg0[8*i+7]) & ~exc_valid;
-        assign en_pmpaddr[i] = (i < PMP_ENTRIES) & (csr_go & (csr_addr == 12'(12'h3B0 + i)) & ~pmpaddr_locked[i]) & ~exc_valid;
         assign en_iakey[i]   = (csr_go & (csr_addr == 12'(12'h7C0 + i))) & ~exc_valid;
         assign en_dakey[i]   = (csr_go & (csr_addr == 12'(12'h7C4 + i))) & ~exc_valid;
     end
@@ -473,10 +519,10 @@ module csr_unit
             mcause    <= 32'b0;
             mtval     <= 32'b0;
             pmpcfg0   <= 32'b0;
-            pmpaddr[0] <= 32'b0;
-            pmpaddr[1] <= 32'b0;
-            pmpaddr[2] <= 32'b0;
-            pmpaddr[3] <= 32'b0;
+            pmpcfg1   <= 32'b0;
+            pmpcfg2   <= 32'b0;
+            pmpcfg3   <= 32'b0;
+            for (int i = 0; i < 16; i++) pmpaddr[i] <= 32'b0;
             pac_ia_key[0] <= 32'b0;
             pac_ia_key[1] <= 32'b0;
             pac_ia_key[2] <= 32'b0;
@@ -489,6 +535,7 @@ module csr_unit
             ktrr_limit  <= 32'b0;
             ktrr_locked <= 1'b0;
             aprr           <= 32'h0000_0FFF; // all-pass, unlocked
+            for (int k = 0; k < 3; k++) aprr_hi[k] <= 12'hFFF;
             sprr           <= SPRR_RESET;
             G                 <= 1'b0;
             gxf_vec           <= 32'b0;
@@ -537,8 +584,10 @@ module csr_unit
             if (en_mcause)   mcause   <= nx_mcause;
             if (en_mtval)    mtval    <= nx_mtval;
             for (int i = 0; i < 4; i++) begin
-                if (en_pmpcfg[i])  pmpcfg0[8*i +: 8] <= csr_new_val[8*i +: 8];
-                if (en_pmpaddr[i]) pmpaddr[i]    <= csr_new_val;
+                if (en_pmpcfg[i])      pmpcfg0[8*i +: 8] <= csr_new_val[8*i +: 8];
+                if (en_pmpcfg[4 + i])  pmpcfg1[8*i +: 8] <= csr_new_val[8*i +: 8];
+                if (en_pmpcfg[8 + i])  pmpcfg2[8*i +: 8] <= csr_new_val[8*i +: 8];
+                if (en_pmpcfg[12 + i]) pmpcfg3[8*i +: 8] <= csr_new_val[8*i +: 8];
                 if (en_iakey[i])   pac_ia_key[i] <= csr_new_val;
                 if (en_dakey[i])   pac_da_key[i] <= csr_new_val;
             end
@@ -546,6 +595,12 @@ module csr_unit
             if (en_ktrr_limit)  ktrr_limit  <= csr_new_val;
             if (en_ktrr_locked) ktrr_locked <= csr_new_val[0];
             if (en_aprr)        aprr        <= nx_aprr;
+            for (int i = 0; i < 16; i++)
+                if (en_pmpaddr[i]) pmpaddr[i] <= csr_new_val;
+            // aprr1..3: free until aprr's LOCK, then they only tighten, like aprr.
+            for (int k = 0; k < 3; k++)
+                if (en_aprr_hi[k]) aprr_hi[k] <= aprr[31] ? (aprr_hi[k] & csr_new_val[11:0])
+                                                          : csr_new_val[11:0];
             if (en_sprr)        sprr        <= csr_new_val;
             if (en_priv)        priv_mode   <= nx_priv;
             if (en_G)           G           <= nx_G;
@@ -597,6 +652,8 @@ module csr_unit
         $past(aprr[31]) |-> aprr[31]);                                  // LOCK sticky
     assert property (@(posedge clk) disable iff (reset)
         $past(aprr[31]) |-> ((aprr[11:0] & ~$past(aprr[11:0])) == 12'b0)); // monotonic tighten
+    assert property (@(posedge clk) disable iff (reset)
+        $past(aprr[31]) |-> ((aprr_all & ~$past(aprr_all)) == 48'b0));     // aprr1..3 too
     assert property (@(posedge clk) disable iff (reset)
         $past(sprr[30]) |-> (sprr == $past(sprr)));                     // whole register frozen
     assert property (@(posedge clk) disable iff (reset)

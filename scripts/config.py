@@ -7,7 +7,7 @@
 #   config.py <name> chparam    yosys overrides:       -set ENABLE_PAC 0 ...
 #   config.py <name> cflags     program defines:       -DCFG_PAC=0 ... (config_test)
 #   config.py <name> march      -march for programs:   rv32im_zicsr / rv32i_zicsr
-#   config.py <name> features   what the build has:    m pac ktrr pmp1 .. pmp4 mte emte ...
+#   config.py <name> features   what the build has:    m pac ktrr pmp1 .. pmp16 mte emte ...
 #   config.py <name> has <tok>  exit 0 iff the build has every feature token given
 #   config.py <name> missing <file>   print the `requires` tokens the build lacks (none: empty)
 #   config.py list              the profiles
@@ -41,8 +41,8 @@ def load(name):
     for k, v in params.items():
         if k.startswith("ENABLE_") and v not in (0, 1):
             sys.exit(f"{path}: {k} must be 0 or 1, got {v}")
-    if not 0 <= params["PMP_ENTRIES"] <= 4:
-        sys.exit(f"{path}: PMP_ENTRIES must be 0..4, got {params['PMP_ENTRIES']}")
+    if not 0 <= params["PMP_ENTRIES"] <= 16:
+        sys.exit(f"{path}: PMP_ENTRIES must be 0..16, got {params['PMP_ENTRIES']}")
     if params["ENABLE_EMTE"] and not params["ENABLE_MTE"]:
         sys.exit(f"{path}: ENABLE_EMTE needs ENABLE_MTE")
     if (params["ENABLE_APRR"] or params["ENABLE_SPRR"]) and params["PMP_ENTRIES"] == 0:
@@ -88,7 +88,7 @@ def main():
     elif what == "missing":
         need = [t for ln in (open(a[2]) if os.path.exists(a[2]) else [])
                 for t in ln.split("#", 1)[0].split()]
-        known = set(features(DEFAULTS))
+        known = set(features(dict(DEFAULTS, PMP_ENTRIES=16)))   # the largest build
         bad = [t for t in need if t not in known]
         if bad:
             sys.exit(f"{a[2]}: unknown feature token(s) {' '.join(bad)} (known: {' '.join(sorted(known))})")

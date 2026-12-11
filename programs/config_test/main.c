@@ -226,18 +226,35 @@ int main(void) {
     CSR(0x7C8, CFG_KTRR); CSR(0x7C9, CFG_KTRR); CSR(0x7CA, CFG_KTRR);
 
     print("[PMP]\n");
-    CSR(0x3A0, CFG_PMP > 0);
-    CSR(0x3B0, CFG_PMP > 0); CSR(0x3B1, CFG_PMP > 1);
-    CSR(0x3B2, CFG_PMP > 2); CSR(0x3B3, CFG_PMP > 3);
-    // pmpcfg0 is WARL to the entries that exist: a missing entry's byte reads 0. (A = NAPOT,
+    CSR(0x3A0, CFG_PMP > 0);  CSR(0x3A1, CFG_PMP > 4);
+    CSR(0x3A2, CFG_PMP > 8);  CSR(0x3A3, CFG_PMP > 12);
+    CSR(0x3B0, CFG_PMP > 0);  CSR(0x3B1, CFG_PMP > 1);  CSR(0x3B2, CFG_PMP > 2);
+    CSR(0x3B3, CFG_PMP > 3);  CSR(0x3B4, CFG_PMP > 4);  CSR(0x3B5, CFG_PMP > 5);
+    CSR(0x3B6, CFG_PMP > 6);  CSR(0x3B7, CFG_PMP > 7);  CSR(0x3B8, CFG_PMP > 8);
+    CSR(0x3B9, CFG_PMP > 9);  CSR(0x3BA, CFG_PMP > 10); CSR(0x3BB, CFG_PMP > 11);
+    CSR(0x3BC, CFG_PMP > 12); CSR(0x3BD, CFG_PMP > 13); CSR(0x3BE, CFG_PMP > 14);
+    CSR(0x3BF, CFG_PMP > 15);
+    // pmpcfg0-3 are WARL to the entries that exist: a missing entry's byte reads 0. (A = NAPOT,
     // RWX = 0, unlocked: binds U-mode only, and this runs in M.)
     if (CFG_PMP > 0) {
         uint32_t v, want = 0;
-        for (int k = 0; k < CFG_PMP; k++) want |= 0x18u << (8 * k);
+        for (int k = 0; k < CFG_PMP && k < 4; k++) want |= 0x18u << (8 * k);
         __asm__ volatile("csrw 0x3A0, %1\ncsrr %0, 0x3A0\ncsrw 0x3A0, zero"
                          : "=r"(v) : "r"(0x18181818u) : "memory");
         check("  pmpcfg0 bytes", v, want);
     }
+#define PMPCFG_BYTES(n, addr)                                                               \
+    if (CFG_PMP > 4 * (n)) {                                                                \
+        uint32_t v, want = 0;                                                               \
+        for (int k = 4 * (n); k < CFG_PMP && k < 4 * (n) + 4; k++)                          \
+            want |= 0x18u << (8 * (k - 4 * (n)));                                           \
+        __asm__ volatile("csrw " #addr ", %1\ncsrr %0, " #addr "\ncsrw " #addr ", zero"     \
+                         : "=r"(v) : "r"(0x18181818u) : "memory");                          \
+        check("  pmpcfg" #n " bytes", v, want);                                             \
+    }
+    PMPCFG_BYTES(1, 0x3A1)
+    PMPCFG_BYTES(2, 0x3A2)
+    PMPCFG_BYTES(3, 0x3A3)
 
     // MTE (custom-1). IRG and LDG (on a DMEM word) are harmless with MTE disabled at runtime;
     // STG is probed only when absent (present, it may recolor a granule).
@@ -290,6 +307,10 @@ int main(void) {
 
     print("[APRR/SPRR]\n");
     CSR(0x7CF, CFG_APRR);
+    // The masks for PMP entries 4-15 exist only with that many entries.
+    CSR(0x7D8, CFG_APRR && CFG_PMP > 4);
+    CSR(0x7D9, CFG_APRR && CFG_PMP > 8);
+    CSR(0x7DA, CFG_APRR && CFG_PMP > 12);
     CSR(0x7D0, CFG_SPRR);
 
     // GXF (custom-2). Present: genter runs a stub that gexits back. (gexit and gret outside a

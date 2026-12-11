@@ -7,7 +7,7 @@ module riscv_cpu
     parameter bit ENABLE_M    = 1'b1,   // RV32M multiply/divide
     parameter bit ENABLE_PAC  = 1'b1,   // pointer authentication (custom-0, keys 0x7C0-0x7C7)
     parameter bit ENABLE_KTRR = 1'b1,   // kernel text read-only region (0x7C8-0x7CA)
-    parameter int PMP_ENTRIES = 4,      // physical memory protection entries, 0..4
+    parameter int PMP_ENTRIES = 4,      // physical memory protection entries, 0..16
     parameter bit ENABLE_MTE  = 1'b1,   // memory tagging (custom-1, 0x7CB-0x7CE)
     parameter bit ENABLE_EMTE = 1'b1,   // sync/strict/poison tagging (needs MTE)
     parameter bit ENABLE_APRR = 1'b1,   // per-entry permission overlay (needs PMP)
@@ -44,8 +44,8 @@ module riscv_cpu
     if ((ENABLE_APRR || ENABLE_SPRR) && PMP_ENTRIES == 0) begin : g_cfg_overlay
         $fatal(1, "riscv_cpu: ENABLE_APRR/ENABLE_SPRR need PMP_ENTRIES > 0");
     end
-    if (PMP_ENTRIES < 0 || PMP_ENTRIES > 4) begin : g_cfg_pmp
-        $fatal(1, "riscv_cpu: PMP_ENTRIES must be 0..4");
+    if (PMP_ENTRIES < 0 || PMP_ENTRIES > 16) begin : g_cfg_pmp
+        $fatal(1, "riscv_cpu: PMP_ENTRIES must be 0..16");
     end
 
     logic [31:0] pc_next, pc_plus4, pc_target;
@@ -73,8 +73,9 @@ module riscv_cpu
     logic [1:0] priv_mode, data_priv;
 
     // PMP
-    logic [31:0] pmpcfg0;
-    logic [31:0] pmpaddr [4];
+    localparam int NPP = pmp_np(PMP_ENTRIES);   // physical PMP entries (4, 8 or 16)
+    logic [8*NPP-1:0] pmpcfg;
+    logic [32*NPP-1:0] pmpaddr;
     logic        pmp_instr_fault;
     logic        pmp_load_fault;
     logic        pmp_store_fault;
@@ -86,7 +87,7 @@ module riscv_cpu
     logic        ktrr_fault;
 
     // APRR
-    logic [31:0] aprr;
+    logic [3*NPP-1:0] aprr_mask;
     logic        perm_overlay;
     logic        pmp_data_fault, load_overlay, store_overlay;
 
@@ -211,7 +212,7 @@ module riscv_cpu
     assign gxf_illegal = (is_gexit & ~gxf_g)
                         | (is_gret  & ~gxf_gt)
                         | (is_genter & gxf_g)
-                        | (is_csr & gxf_protect & ~gxf_g & is_guarded_csr(instr[31:20]));
+                        | (is_csr & gxf_protect & ~gxf_g & is_guarded_csr(instr[31:20], PMP_ENTRIES, ENABLE_APRR));
 
     // Access to a CSR this core does not implement is illegal(2), not a silent read-0 /
     // swallowed-write (audit F11) -- otherwise absent registers (misa, mie/mip, counters,
@@ -301,16 +302,16 @@ module riscv_cpu
     assign irg_result = (alu_result & ~mie_pkg::MTE_TAG_MASK) | {4'b0, rand_tag, 24'b0};
     assign ldg_result = (alu_result & ~mie_pkg::MTE_TAG_MASK) | {4'b0, mem_tag, 24'b0};
 
-    pmp_unit pmp (
-        .pmpcfg0(pmpcfg0),
-        .pmpaddr(pmpaddr),
+    pmp_unit #(.NP(NPP)) pmp (
+        .pmpcfg(pmpcfg),
+        .pmpaddr_bus(pmpaddr),
         .priv_mode(priv_mode),
         .data_priv(data_priv),
         .pc(pc),
         .data_addr(data_addr_eff),
         .data_read(is_load),
         .data_write(is_store | stg_wr),   // A2: STG needs write permission to the granule
-        .aprr_mask(aprr[11:0]),
+        .aprr_mask(aprr_mask),
         .sprr_lut(sprr[23:0]),
         .sprr_en(sprr[31]),
         .pmp_instr_fault(pmp_instr_fault),
@@ -468,7 +469,7 @@ module riscv_cpu
     assign csr_wdata = instr[14] ? {27'b0, instr[19:15]} : rd1;
 
     csr_unit #(
-        .ENABLE_M(ENABLE_M), .PMP_ENTRIES(PMP_ENTRIES), .ENABLE_PAC(ENABLE_PAC), .ENABLE_KTRR(ENABLE_KTRR),
+        .ENABLE_M(ENABLE_M), .PMP_ENTRIES(PMP_ENTRIES), .NPP(NPP), .ENABLE_PAC(ENABLE_PAC), .ENABLE_KTRR(ENABLE_KTRR),
         .ENABLE_MTE(ENABLE_MTE), .ENABLE_EMTE(ENABLE_EMTE), .ENABLE_APRR(ENABLE_APRR),
         .ENABLE_SPRR(ENABLE_SPRR), .ENABLE_GXF(ENABLE_GXF), .ENABLE_ZICNTR(ENABLE_ZICNTR),
         .ENABLE_IRQ(ENABLE_IRQ)
@@ -500,14 +501,14 @@ module riscv_cpu
         .mcounteren_out(mcounteren),
         .irq_msip(irq_msip), .irq_mtip(irq_mtip), .irq_meip(irq_meip), .mtime(mtime),
         .is_wfi(is_wfi), .irq_take(irq_take), .irq_cause(irq_cause), .wfi_wake(wfi_wake),
-        .pmpcfg0_out(pmpcfg0),
+        .pmpcfg_out(pmpcfg),
         .pmpaddr_out(pmpaddr),
         .pac_ia_key_out(pac_ia_key),
         .pac_da_key_out(pac_da_key),
         .ktrr_base_out(ktrr_base),
         .ktrr_limit_out(ktrr_limit),
         .ktrr_locked_out(ktrr_locked),
-        .aprr_out(aprr),
+        .aprr_mask_out(aprr_mask),
         .sprr_out(sprr),
         .gxf_g_out(gxf_g),
         .gxf_gt_out(gxf_gt),
@@ -686,7 +687,7 @@ module riscv_cpu
         is_genter |=> (pc == $past(trap_pc)));
     // Once PROTECT is set, a non-guarded CSR touch on the guarded-only set is always illegal.
     assert property (@(posedge clk) disable iff (reset)
-        (is_csr & gxf_protect & ~gxf_g & is_guarded_csr(instr[31:20])) |-> (trap_cause_merged != 5'd0));
+        (is_csr & gxf_protect & ~gxf_g & is_guarded_csr(instr[31:20], PMP_ENTRIES, ENABLE_APRR)) |-> (trap_cause_merged != 5'd0));
     // B2: each tier, when it is the highest asserted fault (~hi_{k-1}), yields exactly its
     // cause; with the completeness pair below this pins the merge to the top fault in every
     // combination, catching a reorder the per-primitive tests never exercise together.

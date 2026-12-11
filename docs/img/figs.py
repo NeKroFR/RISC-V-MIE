@@ -133,8 +133,8 @@ def all_bitfields():
             (7, 7, "MPIE", "rw"), (6, 4, "0", "res"), (3, 3, "MIE", "rw"), (2, 0, "0", "res")]),
     ])
     bitfield("bits-pmp.svg", [
-        ("pmpcfg0", [(31, 24, "entry 3", "rw"), (23, 16, "entry 2", "rw"),
-                     (15, 8, "entry 1", "rw"), (7, 0, "entry 0", "rw")], 14),
+        ("pmpcfgN", [(31, 24, "entry 4N+3", "rw"), (23, 16, "entry 4N+2", "rw"),
+                     (15, 8, "entry 4N+1", "rw"), (7, 0, "entry 4N", "rw")], 14),
         ("entry", [(7, 7, "L", "lock", "lock"), (6, 5, "0", "res"),
                    (4, 3, "A", "rw", "OFF TOR\nNA4 NAPOT"),
                    (2, 2, "X", "rw"), (1, 1, "W", "rw"), (0, 0, "R", "rw")]),
@@ -143,6 +143,8 @@ def all_bitfields():
     bitfield("bits-overlay.svg", [
         ("aprr", [(31, 31, "LOCK", "lock"), (30, 12, "0", "res"),
                   xwr(3, 11), xwr(2, 8), xwr(1, 5), xwr(0, 2)]),
+        ("aprrN", [(31, 12, "0", "res", "N = 1-3, under\naprr's LOCK")]
+                  + [(3 * k + 2, 3 * k, f"e4N{f'+{k}' if k else ''} XWR", "rw") for k in range(3, -1, -1)]),
         ("sprr", [(31, 31, "EN", "rw"), (30, 30, "LOCK", "lock"), (29, 24, "0", "res")]
                  + [(3 * c + 2, 3 * c, f"lut[{c}]", "rw") for c in range(7, -1, -1)]),
     ])

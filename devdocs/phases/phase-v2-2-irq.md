@@ -1,6 +1,6 @@
 # v2 phase 2: interrupts, CLINT, WFI, vectored mtvec, MPRV, PMP 16
 
-Status: **spec, in progress.** Order of the steps below; each is its own commit with tests
+Status: **done** (2026-12-11). Order of the steps below; each is its own commit with tests
 and docs, and keeps `make test`, `make config-sweep` and `make test-configs` green.
 
 ## 2.0 `mcountinhibit` (left over from phase 1): done
@@ -81,7 +81,22 @@ MRET clears MPRV unless it returns to M. While `G = 1` MPRV is ignored (decided:
 owns `mstatus`, and must not change guarded code's memory view). Mandatory once U-mode exists,
 so there's no parameter: every build has it.
 
-## 2.4 PMP to 16 entries
+## 2.4 PMP to 16 entries: done
 
 `PMP_ENTRIES` up to 16 (`pmpcfg0..3`, `pmpaddr0..15`), APRR/SPRR masks widened. Measure the
 critical path per entry count (`make synth-top`).
+
+As built: `pmp_unit` takes `NP` = 4, 8 or 16 physical entries (`PMP_ENTRIES` rounded up; the
+rest arrive OFF) and picks the first match with a log2(NP) mux tree. APRR gets `aprr1-3`
+(`0x7D8-0x7DA`, entries 4-7 / 8-11 / 12-15, `{X,W,R}` in bits 11:0) under `aprr`'s one LOCK.
+SPRR needs nothing: its table is indexed by permission code, not by entry. A CSR with no entry
+behind it traps as unknown, and is guarded under PROTECT only where it exists. The default stays
+4 entries (proven equivalent to the 4-entry core); the `max` profile has 16.
+
+| Entries | ks-fast | ks-bal | Cells (ks-fast) |
+|--------:|--------:|-------:|----------------:|
+| 4 (`full`) | 40 | 40 | 105,721 |
+| 8 | 41 | 40 | 110,366 |
+| 16 (`max`) | 42 | 41 | 120,104 |
+
+One level per doubling, from the first-match tree.

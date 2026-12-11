@@ -33,7 +33,7 @@ nothing commits and the core traps.
 ## Configuration
 
 The optional features are parameters on `Top` (passed to `riscv_cpu`): `ENABLE_M`,
-`ENABLE_PAC`, `ENABLE_KTRR`, `PMP_ENTRIES` (0 to 4), `ENABLE_MTE`, `ENABLE_EMTE`,
+`ENABLE_PAC`, `ENABLE_KTRR`, `PMP_ENTRIES` (0 to 16, default 4), `ENABLE_MTE`, `ENABLE_EMTE`,
 `ENABLE_APRR`, `ENABLE_SPRR`, `ENABLE_GXF`, `ENABLE_ZIFENCEI`, `ENABLE_ZICNTR`,
 `ENABLE_IRQ`. All default to on. Profiles are in `configs/`.
 
@@ -46,8 +46,9 @@ A feature built without:
 - has its state tied to the reset value, so synthesis removes the logic;
 - never raises its fault. The priority of the other faults doesn't change.
 
-Details per feature: PMP entries past `PMP_ENTRIES` read as OFF (their `pmpcfg0` bytes read 0
-and ignore writes). With no entries, U-mode is unrestricted. Without EMTE, `mte_ctrl` SYNC and
+Details per feature: PMP entries past `PMP_ENTRIES` read as OFF (their `pmpcfg` bytes read 0
+and ignore writes); a `pmpcfgN`, `pmpaddrN` or `aprrN` CSR with no entry behind it traps as
+unknown. With no entries, U-mode is unrestricted. Without EMTE, `mte_ctrl` SYNC and
 STRICT read 0 and tag 0xF is an ordinary tag. Without GXF, the IMEM seal (stores to code after
 PROTECT, cause 24) goes too, since it belongs to GXF. `misa` (read-only) shows RV32, I, U, M
 when built in, and X when any MIE feature is (each adds custom opcodes or CSRs). A broken combination (EMTE without MTE,
@@ -229,8 +230,8 @@ set by hardware, grey reads 0.
 | `0xB00`, `0xB80` | mcycle, mcycleh | clock count, 64 bits (stalls included; not while `G` = 1) |
 | `0xB02`, `0xB82` | minstret, minstreth | completed instructions, 64 bits (a trapped one doesn't count; nor guarded ones) |
 | `0xC00`-`0xC02`, `0xC80`-`0xC82` | cycle, time, instret (+h) | read-only copies for U-mode; `time` is the cycle count (no timer yet) |
-| `0x3A0` | pmpcfg0 | PMP config, entries 0-3 ([PMP](#pmp)) |
-| `0x3B0`-`0x3B3` | pmpaddr0-3 | PMP addresses |
+| `0x3A0`-`0x3A3` | pmpcfg0-3 | PMP config, 4 entries each ([PMP](#pmp)) |
+| `0x3B0`-`0x3BF` | pmpaddr0-15 | PMP addresses |
 | `0x7C0`-`0x7C3` | pac_ia_key0-3 | PAC IA key, 128 bits ([PAC](#pac)) |
 | `0x7C4`-`0x7C7` | pac_da_key0-3 | PAC DA key, 128 bits |
 | `0x7C8` | ktrr_base | KTRR start, inclusive ([KTRR](#ktrr)) |
@@ -249,6 +250,7 @@ set by hardware, grey reads 0.
 | `0x7D5` | gxf_epc | guarded trap PC (guarded code may change it) |
 | `0x7D6` | gxf_cause | guarded trap cause, read-only |
 | `0x7D7` | gxf_tval | guarded trap value, read-only |
+| `0x7D8`-`0x7DA` | aprr1-3 | APRR masks for PMP entries 4-7, 8-11, 12-15 ([APRR](#sprr-and-aprr)) |
 
 ![mstatus](./img/bits-mstatus.svg)
 
@@ -287,7 +289,8 @@ A load or store goes through every check at once:
 
 ## PMP
 
-Four regions. M-mode sets them up. U-mode is checked on every fetch, load and store.
+`PMP_ENTRIES` regions, 4 by default and up to 16. M-mode sets them up. U-mode is checked on
+every fetch, load and store. Entry `i` is byte `i % 4` of `pmpcfg(i / 4)`.
 
 ![PMP bits](./img/bits-pmp.svg)
 
@@ -322,12 +325,15 @@ a remap can drop bits but never add them, so SPRR can't make a locked read-only 
 Since every region with the same code changes at once, one write flips them all.
 
 **APRR** is a per-entry AND mask: `effective = remapped & aprr[entry]`. One CSR write, no
-`pmpcfg` change (which may be locked), no TLB flush.
+`pmpcfg` change (which may be locked), no TLB flush. `aprr` holds entries 0-3; with more PMP
+entries, `aprr1`-`aprr3` hold 4-7, 8-11 and 12-15 the same way (`{X,W,R}` per entry in bits
+11:0). The one `LOCK` in `aprr` covers all four. SPRR's table is indexed by permission code,
+not by entry, so it doesn't grow with the entry count.
 
 | | SPRR | APRR |
 |---|---|---|
 | reset | identity table, `EN=0` | `0xFFF` (all allowed) |
-| lock | `LOCK` freezes the whole register | `LOCK` is sticky; after it, writes can only clear more bits |
+| lock | `LOCK` freezes the whole register | `LOCK` is sticky; after it, writes to `aprr` and `aprr1-3` can only clear more bits |
 | under GXF PROTECT | guarded only | guarded only |
 
 **Who is affected.** The overlays feed the normal PMP decision. U-mode is always checked.
@@ -480,8 +486,8 @@ to mark all caller-saved registers as clobbered (see `programs/gxf_test`).
 
 **PROTECT.** Setting `gxf_ctrl.PROTECT` (write-once) turns the walls on:
 
-- These CSRs become guarded only: PAC keys, `ktrr_lock`, `pmpcfg0`, `pmpaddr0-3`, `mte_ctrl`,
-  `mte_seed`, `aprr`, `sprr`, `gxf_ret`, `gxf_tvec`, `gxf_epc`, `gxf_cause`, `gxf_tval`.
+- These CSRs become guarded only: PAC keys, `ktrr_lock`, `pmpcfg0-3`, `pmpaddr0-15`, `mte_ctrl`,
+  `mte_seed`, `aprr`, `aprr1-3`, `sprr`, `gxf_ret`, `gxf_tvec`, `gxf_epc`, `gxf_cause`, `gxf_tval`.
   From `G=0`, reading or writing them is illegal (2).
 - `gxf_vec` and `gxf_tvec` freeze, even for guarded code.
 - All of IMEM becomes read-only (cause 24). Otherwise the kernel could rewrite the guarded code
