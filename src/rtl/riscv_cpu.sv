@@ -206,9 +206,12 @@ module riscv_cpu
     logic csr_unimpl;
     // Read-only CSRs (address bits [11:10] = 11) can't be written: CSRRW/CSRRWI always write,
     // CSRRS/CSRRC(I) only with a nonzero rs1 / uimm. Writing one is illegal, not ignored.
+    // Whether a CSR instruction writes: CSRRW/CSRRWI always, CSRRS/CSRRC(I) only with a nonzero
+    // rs1 / uimm. A pure read (csrr = csrrs rd, csr, x0) has no write side effects at all.
+    logic csr_writes;
+    assign csr_writes = (instr[13:12] == 2'b01) | (instr[19:15] != 5'b0);
     logic csr_ro_write;
-    assign csr_ro_write = is_csr & (instr[31:30] == 2'b11)
-                        & ((instr[13:12] == 2'b01) | (instr[19:15] != 5'b0));
+    assign csr_ro_write = is_csr & (instr[31:30] == 2'b11) & csr_writes;
     assign csr_unimpl = csr_ro_write | (is_csr & ~is_known_csr(instr[31:20], PMP_ENTRIES, ENABLE_PAC, ENABLE_KTRR,
                                                 ENABLE_MTE, ENABLE_APRR, ENABLE_SPRR, ENABLE_GXF));
 
@@ -452,7 +455,7 @@ module riscv_cpu
         .exc_pc(exc_pc),
         .ret_taken(ret_taken),
         .ret_pc(ret_pc),
-        .csr_req(is_csr & ~stall),
+        .csr_req(is_csr & csr_writes & ~stall),
         .csr_addr(instr[31:20]),
         .csr_wdata(csr_wdata),
         .csr_op(instr[14:12]),

@@ -34,7 +34,7 @@ module csr_unit
     output logic        ret_taken,
     output logic [31:0] ret_pc,
 
-    input  logic        csr_req,    // is_csr & ~stall; trap gating (-> csr_write) is done here
+    input  logic        csr_req,    // a CSR write (is_csr, writes, ~stall); trap gating is done here
     input  logic [11:0] csr_addr,
     input  logic [31:0] csr_wdata,
     input  logic [2:0]  csr_op,     // funct3

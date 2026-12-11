@@ -210,6 +210,19 @@ int main(void) {
     }
     CSR(0x7CB, CFG_MTE); CSR(0x7CC, CFG_MTE); CSR(0x7CD, CFG_MTE); CSR(0x7CE, CFG_MTE);
 
+    // A CSR read has no write side effects: reading mte_seed must not reseed IRG's LFSR.
+    // Seed 1 gives tags 1 then 3; a reseed in between would give 1 again.
+    if (CFG_MTE) {
+        uint32_t t1, t2, s;
+        __asm__ volatile("csrw 0x7CC, %3\n"
+                         ".insn r 0x2B, 0, 0, %0, x0, x0\n"     // irg
+                         "csrr %2, 0x7CC\n"                     // read the seed
+                         ".insn r 0x2B, 0, 0, %1, x0, x0\n"     // irg
+                         : "=&r"(t1), "=&r"(t2), "=&r"(s) : "r"(1u) : "memory");
+        check("  irg after seed 1", (t1 >> 24) & 0xF, 1);
+        check("  irg after reading mte_seed (no reseed)", (t2 >> 24) & 0xF, 3);
+    }
+
     // EMTE lives in mte_ctrl: SYNC (b1) and STRICT (b2) stick only when it is built in.
     // EN stays 0, so no access is checked while the bits are set.
     if (CFG_MTE) {
