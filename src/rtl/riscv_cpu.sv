@@ -297,7 +297,8 @@ module riscv_cpu
     assign agu_addr = rd1 + agu_imm;
 
     // Effective data address: the AGU sum with the MTE pointer tag stripped when enabled.
-    // Identity at reset (mte_ctrl=0), and no address in the fixed memory map sets [27:24].
+    // Identity at reset (mte_ctrl=0). The CLINT (0x0200_xxxx) sets bit 25: with MTE on, its
+    // addresses alias IMEM 0x0000_xxxx (software turns MTE off around CLINT accesses).
     logic mte_en;
     logic [31:0] data_addr_eff;
     assign mte_en = mte_ctrl[0];
