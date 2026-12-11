@@ -27,7 +27,9 @@
 # into an enable chain. A real gain should show on ks-fast AND ks-bal; one that shows only on
 # ks-fast is likely a reassociation a real tool would do anyway.
 #
-# Usage: synth_top.py [--variants full,secoff,...] [--adders ks,ripple] [--keep-work]
+# Usage: synth_top.py [--variants full,secoff,...] [--config <profile>[,...]] [--adders ks,ripple]
+#                     [--keep-work]
+# --config measures profiles from configs/ (scripts/config.py) instead of the variants above.
 # Numbers are relative 2-input-gate levels, not ns. Uses yowasp-yosys (sandbox: the work dir
 # must sit under the repo) or a system yosys.
 import os, re, shutil, subprocess, sys
@@ -113,6 +115,15 @@ def main():
     keep = "--keep-work" in args
     if "--variants" in args:
         variants = args[args.index("--variants") + 1].split(",")
+    if "--config" in args:
+        variants = args[args.index("--config") + 1].split(",")
+        for c in variants:
+            out = subprocess.run([sys.executable, "scripts/config.py", c, "chparam"],
+                                 capture_output=True, text=True)
+            if out.returncode:
+                sys.exit(out.stderr.strip())
+            words = out.stdout.split()   # -set NAME VALUE ...
+            VARIANTS[c] = {words[i + 1]: words[i + 2] for i in range(0, len(words), 3)}
     if "--adders" in args:
         adders = args[args.index("--adders") + 1].split(",")
     if not YOSYS:

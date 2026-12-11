@@ -1,0 +1,88 @@
+#!/usr/bin/env python3
+# Core configurations: configs/<name>.cfg, one PARAM=value per line (# comments). A parameter
+# a profile leaves out keeps its default (the full core). This script is the one reader of
+# those files; the flows ask it for what they need:
+#
+#   config.py <name> vparams    Verilator overrides:   -GENABLE_PAC=0 ...
+#   config.py <name> chparam    yosys overrides:       -set ENABLE_PAC 0 ...
+#   config.py <name> cflags     program defines:       -DCFG_PAC=0 ... (config_test)
+#   config.py <name> march      -march for programs:   rv32im_zicsr / rv32i_zicsr
+#   config.py <name> features   what the build has:    m pac ktrr pmp1 .. pmp4 mte emte ...
+#   config.py <name> has <tok>  exit 0 iff the build has every feature token given
+#   config.py <name> missing <file>   print the `requires` tokens the build lacks (none: empty)
+#   config.py list              the profiles
+#
+# Feature tokens (for programs/<name>/requires): m pac ktrr mte emte aprr sprr gxf, and pmpN
+# (at least N PMP entries).
+import os
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DEFAULTS = {"ENABLE_M": 1, "ENABLE_PAC": 1, "ENABLE_KTRR": 1, "PMP_ENTRIES": 4,
+            "ENABLE_MTE": 1, "ENABLE_EMTE": 1, "ENABLE_APRR": 1, "ENABLE_SPRR": 1,
+            "ENABLE_GXF": 1}
+
+
+def load(name):
+    path = os.path.join(ROOT, "configs", f"{name}.cfg")
+    if not os.path.exists(path):
+        sys.exit(f"config: no such profile '{name}' (configs/*.cfg: {' '.join(profiles())})")
+    params = dict(DEFAULTS)
+    for n, line in enumerate(open(path), 1):
+        line = line.split("#", 1)[0].strip()
+        if not line:
+            continue
+        key, sep, val = (s.strip() for s in line.partition("="))
+        if not sep or key not in DEFAULTS or not val.isdigit():
+            sys.exit(f"{path}:{n}: expected one of {', '.join(DEFAULTS)} = <number>")
+        params[key] = int(val)
+    return params
+
+
+def profiles():
+    return sorted(f[:-4] for f in os.listdir(os.path.join(ROOT, "configs")) if f.endswith(".cfg"))
+
+
+def features(p):
+    f = [k[len("ENABLE_"):].lower() for k, v in p.items() if k.startswith("ENABLE_") and v]
+    return f + [f"pmp{i}" for i in range(1, p["PMP_ENTRIES"] + 1)]
+
+
+def overrides(p):
+    return [(k, v) for k, v in p.items() if v != DEFAULTS[k]]
+
+
+def main():
+    a = sys.argv[1:]
+    if a[:1] == ["list"]:
+        print(" ".join(profiles()))
+        return
+    if len(a) < 2:
+        sys.exit(__doc__ or "usage: config.py <name> vparams|chparam|cflags|march|features|has|missing")
+    p, what = load(a[0]), a[1]
+    if what == "vparams":
+        print(" ".join(f"-G{k}={v}" for k, v in overrides(p)))
+    elif what == "chparam":
+        print(" ".join(f"-set {k} {v}" for k, v in overrides(p)))
+    elif what == "cflags":
+        print(" ".join(f"-DCFG_{k[len('ENABLE_'):] if k.startswith('ENABLE_') else 'PMP'}={v}"
+                       for k, v in p.items()))
+    elif what == "march":
+        print("rv32im_zicsr" if p["ENABLE_M"] else "rv32i_zicsr")
+    elif what == "features":
+        print(" ".join(features(p)))
+    elif what == "has":
+        sys.exit(0 if set(a[2:]) <= set(features(p)) else 1)
+    elif what == "missing":
+        need = open(a[2]).read().split("#")[0].split() if os.path.exists(a[2]) else []
+        known = set(features(DEFAULTS))
+        bad = [t for t in need if t not in known]
+        if bad:
+            sys.exit(f"{a[2]}: unknown feature token(s) {' '.join(bad)} (known: {' '.join(sorted(known))})")
+        print(" ".join(t for t in need if t not in features(p)))
+    else:
+        sys.exit(f"config: unknown query '{what}'")
+
+
+if __name__ == "__main__":
+    main()

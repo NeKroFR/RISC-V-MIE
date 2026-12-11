@@ -128,6 +128,8 @@ Drop-to-U-mode via the `mret` trick (`programs/pac_test/main.c drop_to_umode`).
 make PROGRAM=programs/<name> sim   # build + run one program interactively (UART on stdio)
 make test                          # run all self-checking programs, exit 0 iff all pass
 make test T=<name>                 # run one self-checking program
+make test CONFIG=<profile>         # the same on another core configuration (configs/*.cfg)
+make test-configs                  # make test on every profile
 make config-sweep                  # config_test on every one-feature-off build, and all-off
 make bench                         # cycle-count regression vs scripts/bench_baseline.txt, >5% fails
 make bench-regen                   # regenerate the baseline (only for an intentional cycle-count change)
@@ -156,12 +158,24 @@ opcodes and CSRs run, a built-out one's trap illegal (cause 2). It takes the con
 `make config-sweep` (`scripts/config_sweep.sh`) builds the sim once per configuration
 (`VPARAMS="-G..."`, its own `OBJ_DIR`) and runs it on each. Change a feature's off path, run it.
 
-Toolchain: `riscv64-unknown-elf-gcc -march=rv32im_zicsr -mabi=ilp32 -ffreestanding -nostdlib
+Profiles (`configs/<name>.cfg`: full, minimal, rv32im, mcu) are read by `scripts/config.py`
+only. `CONFIG=<profile>` works on `make test` (model with the profile's parameters, programs
+for its `-march` with `CFG_*` defines, `requires` skips, KAT only with PAC, muldiv test and the
+rv32um riscv-tests only with M), `make synth-top` (depth + cells per profile, comma list) and
+`make equiv` (proves that configuration; both sides get its `chparam`). `make test-configs`
+runs the suite on every profile.
+
+Toolchain (programs/common.mk; `-march` is `rv32i_zicsr` on a profile without M, libgcc linked
+for soft multiply): `riscv64-unknown-elf-gcc -march=rv32im_zicsr -mabi=ilp32 -ffreestanding -nostdlib
 -Os -mno-relax`; `objcopy -O verilog` → `imem.hex`/`dmem.hex`. Verilator 5.020.
 
 ## Test program idiom (per `programs/<name>/`)
 
-Files: `main.c` + `start.s` + `linker.ld` + `Makefile` (copy from `pac_test`, change `TARGET`).
+Files: `main.c` + `start.s` + `linker.ld` + `Makefile` (copy from `pac_test`, change `TARGET`;
+the build itself is `programs/common.mk`) + `requires` if it needs optional features: the
+feature tokens (`m pac ktrr mte emte aprr sprr gxf`, `pmpN` = at least N PMP entries) a
+configuration must have for the program to run; without them `make test CONFIG=...` SKIPs it
+and says why.
 `main()`:
 - `print`/`print_hex` to UART; `check(name, got, exp)` / `check_ne(name, a, b)` accumulate
   `pass_count`/`fail_count`; end with the `N passed, M failed` summary; `return fail_count`.

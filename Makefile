@@ -6,6 +6,7 @@ help:
 	@echo "RISC-V-MIE make targets:"
 	@echo "  sim           Build PROGRAM and run it under Verilator (this is 'all', the default)"
 	@echo "  test          Build+run every programs/* under Verilator; pass/fail as a real exit code"
+	@echo "  test-configs  'make test' on every profile in configs/ (one model build each)"
 	@echo "  config-sweep  Build the core with each feature off (and all off), run config_test on each"
 	@echo "  bench         Cycle-count regression check vs scripts/bench_baseline.txt"
 	@echo "  bench-regen   Rewrite the bench baseline from the current cycle counts"
@@ -22,6 +23,7 @@ help:
 	@echo "Variables:"
 	@echo "  PROGRAM=programs/<name>   which program 'sim' builds+runs (default: hello_world)"
 	@echo "  T=<name>                  restrict 'test'/'bench' to a single program"
+	@echo "  CONFIG=<profile>          core configuration for 'test'/'synth-top' (configs/<profile>.cfg, default full)"
 
 build-program:
 	@echo "Building program in $(PROGRAM)..."
@@ -37,7 +39,12 @@ sim: build-program
 	cd sim/verilator && make sim
 
 test:
-	@bash scripts/run_tests.sh $(T)
+	@CONFIG=$(or $(CONFIG),full) bash scripts/run_tests.sh $(T)
+
+# Every profile in configs/, one after the other; fails if any profile fails.
+test-configs:
+	@rc=0; for c in $$(python3 scripts/config.py list); do \
+	    CONFIG=$$c bash scripts/run_tests.sh || rc=1; done; exit $$rc
 
 # One Verilator build per configuration (a few minutes): built-in features work, built-out
 # ones trap illegal. C=<name ...> restricts it (names in scripts/config_sweep.sh).
@@ -58,7 +65,7 @@ synth:
 # Whole-core depth and cells (riscv_cpu flattened), per endpoint, for several configurations.
 # Default: the ks-fast metric only; ADDERS=ks-fast,ks,ripple for all three mappings.
 synth-top:
-	@python3 scripts/synth_top.py --adders $(or $(ADDERS),ks-fast)
+	@python3 scripts/synth_top.py --adders $(or $(ADDERS),ks-fast) $(if $(CONFIG),--config $(CONFIG))
 
 opbench:
 	@bash scripts/opbench.sh
@@ -69,7 +76,8 @@ profile:
 # Formal equivalence (yosys equiv_*) of riscv_cpu vs a git ref, for register-preserving
 # refactors. REF=<git-ref> to pick the gold side; BBOX= to un-blackbox the leaf engines.
 equiv:
-	@bash scripts/equiv.sh $(or $(REF),HEAD)
+	@CHPARAM="$(if $(CONFIG),$$(python3 scripts/config.py $(CONFIG) chparam))" \
+	    bash scripts/equiv.sh $(or $(REF),HEAD)
 
 # Self-test of the equivalence checker: known-bad mutants of REF (default HEAD) must be rejected.
 equiv-selftest:
@@ -84,4 +92,4 @@ clean:
 	rm -rf .synth_work .synth_top
 	cd sim/verilator && make clean
 
-.PHONY: all help build-program sim test config-sweep bench bench-regen synth synth-top opbench profile equiv equiv-selftest diagrams clean
+.PHONY: all help build-program sim test test-configs config-sweep bench bench-regen synth synth-top opbench profile equiv equiv-selftest diagrams clean

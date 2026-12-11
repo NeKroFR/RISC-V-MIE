@@ -29,6 +29,8 @@
 #
 # Usage: scripts/equiv.sh [git-ref]      env: GATE=<rtl dir>  BBOX="<modules>"  NOMATCH  KEEP=1
 #        EQUIV_WORK=<dir> (default .synth_eq)  EQUIV_FAIL_LOG=<file> (default .equiv-fail.log)
+#        CHPARAM="-set ENABLE_PAC 0 ..." proves that core configuration (both sides get it; `make
+#        equiv CONFIG=<profile>` fills it in from configs/<profile>.cfg)
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
@@ -60,6 +62,7 @@ echo "== equivalence: working tree vs $REF (riscv_cpu, flattened) =="
 
 prep() {   # $1 = gold|gate
     printf 'read_verilog -sv %s\n' "$(for m in $MODS; do printf '%s ' "$W/$1/$m.sv"; done)"
+    [ -z "${CHPARAM:-}" ] || printf 'chparam %s riscv_cpu\n' "$CHPARAM"
     # Black-box BEFORE hierarchy: a parameterized instance would otherwise be derived into a
     # \$paramod copy that `blackbox <name>` no longer names, and get flattened in.
     [ -z "$BBOX" ] || printf 'blackbox %s\n' "$BBOX"

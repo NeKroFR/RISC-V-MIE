@@ -39,13 +39,15 @@ elaboration with an error.
 ## Profiles
 
 `configs/<name>.cfg`, one `PARAM=value` per line. `make ... CONFIG=<name>`, default `full`.
+`scripts/config.py` is the one reader of these files.
 
 | Profile | Content |
 |---|---|
 | `full` | everything (today's core) |
 | `minimal` | RV32I + Zicsr, M-mode/U-mode, no security features |
 | `rv32im` | `minimal` + M |
-| `security-max` | `full` (grows with Zkr etc.) |
+| `mcu` | `rv32im` + 4 PMP entries + KTRR |
+| `security-max` | later, once it differs from `full` (Zkr etc.) |
 | `rtos-full` | later: `full` + A, C, IRQ, Zicntr |
 
 ## Flow
@@ -54,7 +56,8 @@ elaboration with an error.
 - **Synth:** `chparam` in `synth_top.py` and `equiv.sh`. The `synth-top` variants are
   parameter sets (the regex tie-offs are gone); it takes `CONFIG=` once profiles exist.
 - **Programs:** `-march` comes from the profile (`rv32i_zicsr`, plus `m` with M).
-- **Tests:** each program lists what it needs in a `requires` file (e.g. `pac gxf`).
+- **Tests:** each program lists what it needs in a `requires` file (e.g. `pac gxf`; `pmpN`
+  is at least N entries).
   `run_tests.sh` skips a program whose needs aren't met and says why. A new `config_test`
   checks that every disabled feature's opcodes and CSRs trap illegal.
 - **C-model / KAT tests** run only if M / PAC is in.

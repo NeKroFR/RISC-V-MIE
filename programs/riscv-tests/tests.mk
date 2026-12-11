@@ -15,3 +15,6 @@ TESTS := simple add addi and andi auipc beq bge bgeu blt bltu bne fence fence_i 
 #   is an instruction access fault, cause 1, audit F12), so upstream's flat-memory
 #   self-modifying-code test cannot run here.
 EXCLUDED := ma_data fence_i
+
+# The rv32um tests: run.sh leaves them out on a core configuration without M (WITH_M=0).
+M_TESTS := div divu mul mulh mulhsu mulhu rem remu
