@@ -1,5 +1,27 @@
 # ROADMAP
 
+## v2: a modular, complete RV32 core
+
+Goal: one generic core you configure like an IP block. Each feature can be switched on or off
+at build time, and anything switched off costs no gates. Specs per phase live in
+[phases/](phases/). Order:
+
+| Phase | Deliverable | Spec |
+|---|---|---|
+| **1** | Configurable core: per-feature parameters, profiles, `misa`; then `Zifencei`, `Zicntr` | [phase-v2-1-config.md](phases/phase-v2-1-config.md) |
+| **2** | Interrupts (`mie`/`mip`, CLINT, `WFI`, vectored `mtvec`, `MPRV`), GXF interrupt rules, PMP to 16 entries | — |
+| **3** | `A` (`Zalrsc` + `Zaamo`), `B` (`Zba`/`Zbb`/`Zbs`), `C` (`Zca`) | — |
+| **4** | FreeRTOS or Zephyr demo; per-profile `make equiv` and `synth-top` baselines | — |
+| **5** | Stretch: `Zkr` entropy, debug (`Sdext`/`Sdtrig`), `F`/`D`, `S` + `Sv32` | — |
+
+Each new extension lands with its own enable parameter, off-by-default rules, tests and docs.
+
+Rules carried over from v1: every security feature is off at reset; locks are one-way and masks
+only tighten; latency depends only on the opcode; a disabled feature must not weaken an enabled
+one.
+
+## v1: the eight MIE primitives (done)
+
 Dependency-ordered plan for the five remaining MIE primitives. Full per-feature specs
 live in [phases/](phases/); this file is the map and the rationale.
 

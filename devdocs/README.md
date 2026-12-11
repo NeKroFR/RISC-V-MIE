@@ -35,6 +35,7 @@ session can reload context cheaply.
 | [phases/phase-4-sprr.md](phases/phase-4-sprr.md) | Permission-encoding remap |
 | [phases/phase-5-gxf.md](phases/phase-5-gxf.md) | Guarded execution context |
 | [phases/phase-V-verification.md](phases/phase-V-verification.md) | QARMA KAT, per-unit SVA, riscv-tests adapter |
+| [phases/phase-v2-1-config.md](phases/phase-v2-1-config.md) | v2: configurable core (per-feature parameters, profiles) |
 
 ## The test signal (already live)
 
