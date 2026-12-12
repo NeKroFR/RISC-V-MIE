@@ -173,3 +173,22 @@ whole pass from `01f8d93` to `daada16`:
    Radix-4 Booth would halve the tree's area (17 partial products), if area ever matters.
 3. Nothing ranked left on depth: the path is a plateau at `exc_valid` + 2..4 on many endpoints,
    and the address-side ceiling is 38 (item 1).
+4. **C (Zca) depth, 40 → 53 on full: measured, closed (2026-12-12, design panel item 3).**
+   Panel rule: measure an oracle first, build only if it reaches <= 46 on both mappings, and
+   accept a real version only with >= 4 levels on both. Experiments (full, ks-fast/ks-bal):
+   - Oracle, register indices + AGU immediate from the raw fetch (functionally wrong): 51/47.
+   - Oracle, all decode from the raw fetch (`insn = fetch_raw`, expander kept for `illegal`):
+     41/40. The ceiling passes the gate, so a real version was tried.
+   - Real: `rvc_expand` as a flat one-hot AND-OR with per-bit reduction-OR trees, x identical
+     for all 2^32 inputs: standalone 13/13 → 12/11; in the core 53/51 (+138 cells). Fails the
+     accept gate. (A `x |=` chain instead of reduction ORs: 30 levels under ks-fast.)
+   - Per field, both expanders put every output at 11-13 levels, the opcode bits included: the
+     cost is identifying the form (quadrant, funct3 and the 5-bit rd/rs2 zero tests) and the OR
+     over its sources, not one slow field. A field-specific fast path (indices, immediate) can't
+     skip it either: `mem_addr` follows the AGU ungated, so a pure restructure (provable by
+     `make equiv`) needs every field exact for every encoding, illegal ones included.
+   - Also tried by a panel reviewer: fast rs1 index + fast AGU immediate (52), parallel
+     register reads per candidate index (54).
+   Closed at 53. A real recovery needs a predecode bit in IMEM or a fetch register, both
+   declined (SoC/FENCE.I change, a pipeline). Profiles that want the clock (mcu, rv32im) leave
+   C off (39/37).
