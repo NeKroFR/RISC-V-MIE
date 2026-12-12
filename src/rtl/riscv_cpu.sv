@@ -313,14 +313,19 @@ module riscv_cpu
                     :            {{20{insn[31]}}, insn[31:20]};
     assign agu_addr = rd1 + agu_imm;
 
-    // Effective data address: the AGU sum with the MTE pointer tag stripped when enabled.
-    // Identity at reset (mte_ctrl=0). The CLINT (0x0200_xxxx) sets bit 25: with MTE on, its
-    // addresses alias IMEM 0x0000_xxxx (software turns MTE off around CLINT accesses).
-    logic mte_en;
+    // Effective data address: the AGU sum with the MTE pointer tag stripped when enabled and
+    // the base register points into the upper half, where DMEM is (like Arm's TBI per half).
+    // Below 0x8000_0000 every bit decodes, so the CLINT (0x0200_xxxx, bit 25 set) and any
+    // other device stay reachable with MTE on instead of aliasing IMEM. The base, not the
+    // sum, picks the half: rd1[31] is early, so the gate costs no depth, and the two differ
+    // only when the offset carries across bit 31, where bits 30:24 are all ones (unmapped
+    // 0x7FFF_Fxxx either way) or all zeros (nothing to strip). Identity at reset.
+    logic mte_en, mte_strip;
     logic [31:0] data_addr_eff;
-    assign mte_en = mte_ctrl[0];
+    assign mte_en    = mte_ctrl[0];
+    assign mte_strip = mte_en & rd1[31];
 
-    assign data_addr_eff = mte_en ? (agu_addr & ~mie_pkg::MTE_TAG_MASK) : agu_addr;
+    assign data_addr_eff = mte_strip ? (agu_addr & ~mie_pkg::MTE_TAG_MASK) : agu_addr;
 
     // A2: STG recolors a granule -- like a store, it must have write permission to it (ARM
     // MTE requires write access for a tag store). Route STG through PMP's write check exactly
@@ -792,9 +797,15 @@ module riscv_cpu
     end
 
     // SVA (Phase V.2): cross-module invariants riscv_cpu can see both sides of.
-    // MTE strip invariant: no tag nibble reaches PMP/KTRR/mem_addr when MTE is enabled.
+    // MTE strip invariants (restated with the upper-half strip, user-approved): with MTE on
+    // and an upper-half base no tag nibble reaches PMP/KTRR/mem_addr; otherwise the address
+    // passes unchanged; and whatever the base, no tagged address ever reaches DMEM.
     assert property (@(posedge clk) disable iff (reset)
-        mte_en |-> (data_addr_eff[27:24] == 4'h0));
+        mte_strip |-> (data_addr_eff[27:24] == 4'h0));
+    assert property (@(posedge clk) disable iff (reset)
+        !mte_strip |-> (data_addr_eff == agu_addr));
+    assert property (@(posedge clk) disable iff (reset)
+        (mte_en && data_addr_eff[31:28] == 4'h8) |-> (data_addr_eff[27:24] == 4'h0));
     // Zkr: entropy is consumed only by a seed access that retires (no trap, not stalled), in ES16.
     assert property (@(posedge clk) disable iff (reset)
         es_take |-> (ENABLE_ZKR && is_csr && insn[31:20] == 12'h015 && !exc_valid && !stall

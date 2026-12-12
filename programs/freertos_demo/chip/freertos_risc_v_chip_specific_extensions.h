@@ -6,9 +6,9 @@
  * entry, restored before mret. Tasks start with it at 0 (pxPortInitialiseStack zeroes the
  * extra words) and turn MTE on for themselves.
  *
- * Clearing it on entry is not only tidiness: with MTE on, the core strips bits [27:24] from
- * every data address, and the CLINT (0x0200_0000) has bit 25 set, so the port's mtimecmp
- * update would land on IMEM 0x0000_4000 instead.
+ * Handlers (the tick, the port's mtimecmp update) run untagged. Before the core stripped
+ * tags only from upper-half (DMEM) addresses, this was also needed for the CLINT: its
+ * 0x0200_xxxx addresses lost bit 25 with MTE on and landed on IMEM.
  */
 #ifndef __FREERTOS_RISC_V_EXTENSIONS_H__
 #define __FREERTOS_RISC_V_EXTENSIONS_H__

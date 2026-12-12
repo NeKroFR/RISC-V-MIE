@@ -60,7 +60,8 @@ with the build's `-march` (so compressed on full/max).
   own chip extension header (`chip/`, the port's documented hook) that saves `mte_ctrl` into
   each task's context, clears it on trap entry and restores it before `mret`. MTE is per-task
   state; tasks start with it off. The hardware question (move the CLINT, or strip only DMEM
-  addresses) is left to the user; neither is done here.
+  addresses) was left to the user. Fixed later (phase 5 panel): the strip applies only to an
+  upper-half base, so the CLINT is reachable with MTE on; the per-task `mte_ctrl` stays.
 - The fault handler records the fault; the rogue task (resumed past its 32-bit load, the
   port adds 4) deletes itself rather than being deleted by the handler.
 - 21 checks; 78k cycles. Without the chip header (stock one) the demo hangs (tick storm).

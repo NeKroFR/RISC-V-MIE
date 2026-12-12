@@ -97,7 +97,7 @@ compare on their own comparator. Both exist only to shorten the critical path.
 | Address | Size | What |
 |---------|------|------|
 | `0x0000_0000` | 64 KiB | IMEM. Writable until KTRR or GXF PROTECT locks it |
-| `0x0200_0000` | 4 B | CLINT `msip`: bit 0 raises the software interrupt (`ENABLE_IRQ`). Not reachable with MTE on (see [MTE](#mte-and-emte)) |
+| `0x0200_0000` | 4 B | CLINT `msip`: bit 0 raises the software interrupt (`ENABLE_IRQ`) |
 | `0x0200_4000` | 8 B | CLINT `mtimecmp` (reset all ones): the timer interrupt is pending while `mtime >= mtimecmp` |
 | `0x0200_BFF8` | 8 B | CLINT `mtime`: counts every clock, writable; the `time` CSR reads it |
 | `0x1000_0000` | 4 B | EXIT. A store ends the simulation, the value is the exit code |
@@ -398,11 +398,20 @@ The tag bits are stripped before the address reaches PMP, KTRR or memory, so a t
 still gets every permission check first. Registers keep the tag. Only DMEM is tagged. Accesses
 to IMEM and the UART are never tag-checked.
 
-The strip applies to every data address while MTE is on, the CLINT's included: `0x0200_xxxx`
-has bit 25 set, so with MTE on a CLINT access reaches IMEM `0x0000_xxxx` instead (a store
-there overwrites code). Software turns MTE off around CLINT accesses; `freertos_demo` does it
-on every trap entry, keeping `mte_ctrl` per task. Open item: move the CLINT, or strip only
-DMEM addresses.
+The strip applies only when the base register is in the upper half (bit 31 set, where DMEM
+is), like Arm's per-half top-byte-ignore. Below `0x8000_0000` every address bit decodes, so
+the CLINT (`0x0200_xxxx`, bit 25 set) and any other device stay reachable with MTE on, and a
+low address with tag bits set (`0x0F00_4000`) is just an unmapped address, not IMEM. The base
+decides, not the sum: `rd1[31]` arrives early, so the gate adds no depth, and the two can only
+differ when the offset carries across bit 31, where bits 30:24 are all ones (an unmapped
+`0x7FFF_Fxxx` either way) or all zeros (nothing to strip). Three SVAs pin it: with the strip
+no tag nibble survives, without it the address passes unchanged, and no tagged address ever
+reaches DMEM. `mte_clint_test` drives the CLINT with MTE on (mtime, mtimecmp, msip, a timer
+interrupt) and checks that the IMEM words it used to alias stay untouched.
+
+(Before 2026-12-12 every data address was stripped, so with MTE on a CLINT access reached
+IMEM `0x0000_xxxx` and a store there overwrote code; `freertos_demo` still clears `mte_ctrl`
+on trap entry, now only so that handlers run untagged.)
 
 ![MTE bits](./img/bits-mte.svg)
 
