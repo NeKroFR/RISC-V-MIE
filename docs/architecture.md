@@ -183,8 +183,18 @@ then `mstatus`, `priv` and the PC move as above. Three rules keep it safe and si
 
 `irq_test` checks each of these, plus priority, preemption of a stalled DIV, and U-mode.
 
-MRET never sets `G`. Only `genter` does. If a fault happens while PAC or mul/div is stalling
-the core, the trap waits for the stall to end, so the stalled instruction's state stays intact.
+MRET never sets `G`. Only `genter` does. Nothing traps while PAC or mul/div is stalling the
+core (an AUT failure fires on the cycle the result is ready, interrupts wait for the stall to
+end); trap entry is also held during a stall, as defence in depth (`stall |-> !exc_valid` is
+an SVA).
+
+An instruction whose fetch faults never stalls and starts no unit, whatever its bits decode
+as: it traps in one cycle like any other fetch fault. Otherwise the trap's latency would tell
+U-mode (or the kernel, about guarded code) whether a word it may not fetch is a PAC, MUL, DIV
+or something else, an M-mode word that decodes as WFI would hang the core with no interrupt
+enabled, and the unit's run would be left for the next PAC or MUL to pick up.
+`ifetch_stall_test` checks equal latency for NOP/MUL/DIV/PAC/WFI words and the next ops'
+results.
 
 ### Trap causes
 
@@ -594,8 +604,13 @@ PAC and RV32M stall the core while they run. The PC, register writes, stores, CS
 trap entry are all held (only `mcycle` keeps counting, since it counts clocks):
 
 ```
-stall = (is_pac & ~qarma_valid) | (is_muldiv & ~muldiv_valid)
+stall = ((is_pac & ~qarma_valid) | (is_muldiv & ~muldiv_valid) | (is_wfi & ~wfi_wake))
+        & ~f_ifetch
 ```
+
+A fetch-faulted instruction neither stalls nor starts a unit (`qarma_start` and the muldiv
+FSM are gated by `~f_ifetch`; the muldiv `start` still drives operand isolation, which keeps
+the gate off the deep path).
 
 ![Timing](./img/timing.svg)
 

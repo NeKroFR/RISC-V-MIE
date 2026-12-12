@@ -23,6 +23,8 @@ module muldiv_unit (
     input  logic        clk,
     input  logic        reset,
     input  logic        start,      // is_muldiv & ~busy
+    input  logic        kill,       // the instruction's fetch faulted: don't run (start still
+                                    // feeds operand isolation, which keeps it off the deep path)
     input  logic [2:0]  op,         // funct3
     input  logic [31:0] a,          // rs1
     input  logic [31:0] b,          // rs2
@@ -243,7 +245,7 @@ module muldiv_unit (
         if (reset) begin
             running <= 1'b0;
             counter <= 6'd0;
-        end else if (start & ~running) begin
+        end else if (start & ~kill & ~running) begin
             running       <= 1'b1;
             counter       <= 6'd0;
             is_div_r      <= is_div;
@@ -293,7 +295,7 @@ module muldiv_unit (
 
     // SVA: valid and busy are one-shot handshake states; a result is produced exactly once.
     assert property (@(posedge clk) disable iff (reset) valid |-> busy);
-    assert property (@(posedge clk) disable iff (reset) $rose(running) |-> $past(start));
+    assert property (@(posedge clk) disable iff (reset) $rose(running) |-> $past(start & ~kill));
 
     // SVA: constant time. A shadow counter, independent of counter/last_iter, measures each
     // operation from its start cycle to its valid cycle (inclusive). It must equal the
@@ -304,7 +306,7 @@ module muldiv_unit (
     logic       lat_div;      // op class from the opcode bits at start
     always_ff @(posedge clk) begin
         if (reset)                 lat_cycles <= 6'd0;
-        else if (start & ~running) begin
+        else if (start & ~kill & ~running) begin
             lat_cycles <= 6'd1;
             lat_div    <= op[2];
         end else if (running)      lat_cycles <= lat_cycles + 6'd1;

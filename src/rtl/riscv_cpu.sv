@@ -147,7 +147,11 @@ module riscv_cpu
     assign is_aut       = is_pac & insn[25];   // funct7[0]: 0=sign, 1=auth
     assign pac_is_da    = insn[12];            // funct3[0]: 0=IA key, 1=DA key
     assign pac_key_selected = pac_is_da ? pac_da_key : pac_ia_key;
-    assign qarma_start  = is_pac & ~qarma_busy;
+    // A fetch-faulted instruction never existed: it traps in one cycle whatever its bits
+    // decode as, and starts no unit (else the trap's latency would tell what the denied word
+    // is, an M-mode WFI word would hang, and an orphaned run would feed the next PAC/MUL).
+    logic f_ifetch;   // fetch fault (fault tiers, below)
+    assign qarma_start  = is_pac & ~qarma_busy & ~f_ifetch;
     assign pac_auth_fail = is_aut & qarma_valid & (qarma_result[31:0] != rd3);
 
     // Stall the whole pipeline while a multi-cycle unit is running (QARMA for PAC,
@@ -156,7 +160,8 @@ module riscv_cpu
     // WFI waits here until an interrupt is pending and enabled in mie (is_wfi needs IRQ).
     logic is_wfi, wfi_wake, irq_take;
     logic is_lr, is_sc, is_amo;   // A extension (0 without ENABLE_A)
-    assign stall = (is_pac & ~qarma_valid) | (is_muldiv & ~muldiv_valid) | (is_wfi & ~wfi_wake);
+    assign stall = ((is_pac & ~qarma_valid) | (is_muldiv & ~muldiv_valid) | (is_wfi & ~wfi_wake))
+                   & ~f_ifetch;
 
     // Fetch. With C (IALIGN 16) an instruction can start at pc[1] = 1: its low half is then
     // the upper half of `instr`, and a 32-bit one's high half is the lower half of
@@ -433,7 +438,7 @@ module riscv_cpu
     // Named fault-tier conditions, highest to lowest priority, and the cumulative "some
     // higher tier is asserted" chain. Single source of truth for both the priority merge
     // below and its full-ladder SVA (audit B2), so the two can't drift.
-    logic f_ifetch, f_imis, f_ctrl, f_pac, f_lmis, f_smis, f_ktrr, f_pload, f_pstore, f_mte;
+    logic f_imis, f_ctrl, f_pac, f_lmis, f_smis, f_ktrr, f_pload, f_pstore, f_mte;
     assign f_ifetch = fetch_lo_fault | fetch_hi_fault;
     assign f_imis   = instr_addr_misaligned;
     assign f_ctrl   = (|trap_cause) | gxf_illegal | csr_unimpl | rvc_illegal;   // controller trap / illegal (cause 2)
@@ -618,6 +623,7 @@ module riscv_cpu
         .clk(clk),
         .reset(reset),
         .start(muldiv_start),
+        .kill(f_ifetch),
         .op(insn[14:12]),
         .a(rd1),
         .b(rd2),
@@ -793,6 +799,15 @@ module riscv_cpu
     assert property (@(posedge clk) disable iff (reset)
         es_take |-> (ENABLE_ZKR && is_csr && insn[31:20] == 12'h015 && !exc_valid && !stall
                      && es_opst == 2'b10));
+    // A fetch-faulted instruction never stalls and starts no unit, and nothing traps while
+    // stalled (interrupts wait for ~stall, an AUT failure fires on qarma_valid): the trap
+    // entry gate on ~stall (B1) is now defence in depth.
+    assert property (@(posedge clk) disable iff (reset)
+        f_ifetch |-> (!stall && !qarma_start));
+    assert property (@(posedge clk) disable iff (reset)
+        (f_ifetch && !muldiv_busy) |=> !muldiv_busy);
+    assert property (@(posedge clk) disable iff (reset)
+        stall |-> !exc_valid);
     // C5: the dedicated address adder equals the ALU's address add on every memory op.
     assert property (@(posedge clk) disable iff (reset)
         is_memop |-> (agu_addr == alu_result));
