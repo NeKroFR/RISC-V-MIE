@@ -42,9 +42,87 @@ outside ES16: by the new SVA). Cells full +128, max +121; depth unchanged; off p
 unchanged. `depth.py` now skips an endpoint whose bits are all constants (`es_take` in an
 off build), which crashed synth-check.
 
+## Design panel (2026-12-12)
+
+Three independent reviewers, two rounds, converged on every open item (STATE.md has the log):
+
+- **Fixes first.** A fetch-faulted instruction no longer stalls (0e90490); MTE strips only an
+  upper-half base, so the CLINT is reachable with MTE on (c24066b, SVA change user-approved);
+  the C depth was measured and closed at 53 (devdocs/perf/REPORT.md, item 4).
+- **Build:** 5.2 Sdtrig (triggers only), then 5.3 Zfinx (single-precision FP in the integer
+  registers; its own spec first).
+- **Declined:**
+  - **D / Zdinx.** Register pairs and a 64-bit datapath, for no stated need.
+  - **Sdext, a debug module, a JTAG DTM.** Debug mode sits above M and by design reaches around
+    PMP, KTRR, the locks and GXF; without an authentication design it is a back door, and Top
+    has no JTAG pins.
+  - **S-mode + Sv32.** A TLB's hit/miss latency breaks "latency depends only on the opcode";
+    the no-cache-across-privilege/G rule would flush it on every trap; a TLB-less walk costs
+    every fetch and access 2+ reads (the fetch has no second port); SPRR/APRR would need
+    redefining over PTEs; and with 64 KiB memories paging has no use. Revisit only for a
+    Linux-class target with a relaxed constant-time rule for translations.
+
+## 5.2 Sdtrig: address triggers (`ENABLE_SDTRIG`)
+
+Debug spec 1.0, the trigger module only (no debug mode): two `mcontrol6` triggers whose only
+action is a breakpoint exception, for M-mode software (a monitor, a debugger stub, the kernel
+watching U).
+
+- **CSRs** (M-level, so U-mode access is illegal by the existing rule):
+  - `tselect` (0x7A0): WARL 0..1 (bit 0 kept), reset 0.
+  - `tdata1` (0x7A1), per trigger, `mcontrol6`: `type` = 6 (read-only), `match` [10:7] WARL
+    to 0 (equal) or 1 (NAPOT; anything else stores 0), `m` [6], `u` [3], `execute` [2],
+    `store` [1], `load` [0]. Read-only 0: `dmode`, `uncertain`, `hit1`, `vs`, `vu`, `hit0`,
+    `select` (address only), `size` (any), `action` (0: breakpoint), `chain`, `uncertainen`,
+    `s` (no S-mode). Reset: `0x6000_0000` (type 6, nothing enabled).
+  - `tdata2` (0x7A2), per trigger: the compare address. NAPOT as the spec: the trailing ones
+    and the zero above them give the range, `maskmax6` = 31 (bit 31 is always compared;
+    writing all ones to bits 30:0 while `match` = NAPOT stores bit 30 as 0).
+  - `tdata3` (0x7A3): no `textra32`, reads 0, writes ignored.
+  - `tinfo` (0x7A4): `0x0100_0040`, version 1 (Sdtrig 1.0), type 6 only.
+  - `tcontrol` (0x7A5): `mte` [3], `mpte` [7], reset 0. A trap the kernel sees (to `mtvec`,
+    interrupts included) sets `mpte` = `mte`, `mte` = 0; `mret` sets `mte` = `mpte`. With
+    `mte` = 0 no trigger fires in M-mode, so a handler doesn't re-trigger itself. A guarded
+    exception (to `gxf_tvec`) and `gret` leave it alone: otherwise the kernel could read that
+    guarded code took a trap.
+- **Match.** A trigger fires in the current mode when its `m` (and `tcontrol.mte`) or `u` bit
+  says so:
+  - `execute`: the instruction's address (`pc`; with C, the address of its first half).
+  - `load` / `store`: the access address after the MTE strip (`data_addr_eff`, what PMP
+    checks), on loads and LR (load), stores and SC (store), AMOs (both). Not on `LDG`/`STG`
+    (tag memory) or the fetch.
+  - `equal` compares all 32 bits; NAPOT compares the bits above the range.
+- **Action.** A breakpoint exception, cause 3, before the instruction has any effect (no
+  register write, no store, no unit started, no reservation change). `mepc` = the
+  instruction, `mtval` = the matched address (`pc` for execute, the access address for a
+  load/store).
+- **Priority** (privileged spec): the execute breakpoint above every other exception (a new
+  top tier, above the fetch fault); a load/store breakpoint after the decode and PAC tiers,
+  before the misaligned and access faults. The existing tiers keep their order. The B2 ladder
+  SVAs gain the two tiers (each tier still yields its cause when it is the highest asserted);
+  with triggers off every new term is constant 0.
+- **GXF.** No trigger fires while G = 1: a kernel-set trigger would otherwise see guarded
+  PCs and accesses (as the counters and interrupts already stop).
+- **Constant time.** A fired trigger is a one-cycle trap like any other; the execute
+  breakpoint, like a fetch fault, neither stalls nor starts a unit.
+- **Off.** 0x7A0-0x7A5 are unknown CSRs (illegal), nothing fires; the off build is proven
+  equivalent to the previous commit (no new pins).
+- **Config.** `sdtrig` requires token; on in full/max, off in mcu/minimal/rv32im; sweep
+  `no-sdtrig`.
+
+**Tests.** `sdtrig_test`: CSR reset values, WARL (tselect, tdata1 fields, match, NAPOT
+tdata2), tinfo, tdata3; execute, load and store triggers in U-mode (cause 3, mepc, mtval, the
+instruction had no effect, then runs once the trigger is cleared); NAPOT range in and out;
+load-only doesn't fire on a store and vice versa; M-mode triggers gated by `tcontrol.mte`, the
+`mte`/`mpte` dance across a trap and `mret`; priority over a fetch fault, a misaligned access
+and a PMP fault; U-mode access to the trigger CSRs is illegal. `config_test`: the six CSRs
+both ways. SVAs: nothing fires while G = 1; a fired trigger traps with cause 3; tcontrol is
+untouched by a guarded exception.
+
 ## Later (own specs first)
 
-- **Debug (`Sdext`/`Sdtrig`).** Triggers (`tselect`/`tdata1-2`, address match) first; the
-  debug module and a JTAG DTM are a much larger step.
-- **F/D.** A register file, `mstatus.FS`, and a multi-cycle FPU behind the existing stall.
-- **S + Sv32.** S-mode, delegation, `satp`, a page walker and TLB; MTE on virtual addresses.
+- **5.3 Zfinx.** Single-precision FP on the integer registers: no FP register file, no
+  `mstatus.FS`, no `flw`/`fsw`; `fcsr` is the only new state (cleared or banked across
+  genter/gexit: `fflags` would leak facts about guarded computation). Multi-cycle behind
+  `stall` with a fixed latency per opcode (no early-out on zero, subnormal or NaN), checked
+  against the host's IEEE single precision.

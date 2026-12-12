@@ -12,7 +12,7 @@ at build time, and anything switched off costs no gates. Specs per phase live in
 | **2** | Interrupts (`mie`/`mip`, CLINT, `WFI`, vectored `mtvec`, `MPRV`), GXF interrupt rules, PMP to 16 entries | [phase-v2-2-irq.md](phases/phase-v2-2-irq.md) |
 | **3** | `A` (`Zalrsc` + `Zaamo`), `B` (`Zba`/`Zbb`/`Zbs`), `C` (`Zca`) | [phase-v2-3-isa.md](phases/phase-v2-3-isa.md) |
 | **4** | FreeRTOS or Zephyr demo; per-profile `make equiv` and `synth-top` baselines | [phase-v2-4-rtos.md](phases/phase-v2-4-rtos.md) |
-| **5** | Stretch: `Zkr` entropy, debug (`Sdext`/`Sdtrig`), `F`/`D`, `S` + `Sv32` | [phase-v2-5-stretch.md](phases/phase-v2-5-stretch.md) |
+| **5** | Stretch: `Zkr` entropy, `Sdtrig` triggers, `Zfinx` (`D`, `Sdext`, `S` + `Sv32` declined) | [phase-v2-5-stretch.md](phases/phase-v2-5-stretch.md) |
 
 Each new extension lands with its own enable parameter, off-by-default rules, tests and docs.
 
