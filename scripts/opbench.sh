@@ -36,6 +36,11 @@ CASES=(
 "div_zero|DIV by zero|li a2, 0|div s0, a1, a2"
 "div_ovf|DIV INT_MIN/-1|li a1, 0x80000000; li a2, -1|div s0, a1, a2"
 "remu|REMU||remu s0, a1, a2"
+"fadd|FADD.S (also FSUB, FMUL, FMADD forms)||fadd.s s0, a1, a2"
+"fdiv|FDIV.S (also FSQRT)||fdiv.s s0, a1, a2"
+"flt|FLT.S (also sign injection, min/max, class)||flt.s s0, a1, a2"
+"fcvtws|FCVT.W.S||fcvt.w.s s0, a1"
+"fcvtsw|FCVT.S.W||fcvt.s.w s0, a1"
 "irg|IRG|li s1, 0x9; csrw 0x7CB, s1|.insn r 0x2B, 0, 0, s0, a0, x0"
 "stg|STG|li s1, 0x9; csrw 0x7CB, s1|.insn r 0x2B, 1, 0, x0, a0, x0"
 "ldg|LDG|li s1, 0x9; csrw 0x7CB, s1|.insn r 0x2B, 2, 0, s0, a0, x0"
@@ -104,7 +109,7 @@ EOF
 
 cycles_of() {   # $1 asm file
     local d="$WORK/b"; rm -rf "$d"; mkdir -p "$d"
-    $CC -march=rv32im_zicsr -mabi=ilp32 -nostdlib -nostartfiles -Wl,-Ttext=0 -Wl,--no-relax \
+    $CC -march=rv32im_zicsr_zfinx -mabi=ilp32 -nostdlib -nostartfiles -Wl,-Ttext=0 -Wl,--no-relax \
         -o "$d/t.elf" "$1" || return 1
     $OBJCOPY --only-section=.text* -O verilog --verilog-data-width=4 "$d/t.elf" "$SIM/imem.hex"
     echo "@00000000 00000000" > "$SIM/dmem.hex"

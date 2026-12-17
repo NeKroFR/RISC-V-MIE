@@ -20,7 +20,8 @@ module csr_unit
     parameter bit ENABLE_C      = 1'b1,
     parameter bit ENABLE_B      = 1'b1,   // Zba, Zbb and Zbs all built in (misa.B)
     parameter bit ENABLE_ZKR    = 1'b1,   // seed CSR, mseccfg.USEED
-    parameter bit ENABLE_SDTRIG = 1'b1    // two mcontrol6 triggers, tcontrol
+    parameter bit ENABLE_SDTRIG = 1'b1,   // two mcontrol6 triggers, tcontrol
+    parameter bit ENABLE_ZFINX  = 1'b1    // fflags, frm, fcsr
 ) (
     input  logic        clk,
     input  logic        reset,
@@ -61,6 +62,11 @@ module csr_unit
     output logic [1:0]  tr_exec, tr_load, tr_store, tr_m, tr_u, tr_napot,
     output logic [63:0] tr_tdata2,
     output logic        tr_mte,
+    // Zfinx: the rounding mode in force; fp_done = an FP instruction completes this cycle (its
+    // flags accrue unless an interrupt takes the cycle).
+    output logic [2:0]  frm_out,
+    input  logic        fp_done,
+    input  logic [4:0]  fp_flags,
 
     // Machine interrupts (ENABLE_IRQ): the pins, the platform timer, and the decision.
     input  logic        irq_msip, irq_mtip, irq_meip,
@@ -285,9 +291,21 @@ module csr_unit
     assign tr_napot  = ENABLE_SDTRIG ? t_napot : 2'b0;
     assign tr_tdata2 = ENABLE_SDTRIG ? t_tdata2 : 64'b0;
 
+    // Zfinx state, two banks: [0] for G = 0, [1] for guarded code, cleared by genter. The bank
+    // follows G, so the kernel never sees flags guarded code raised, nor does its frm steer
+    // guarded results, whichever way the core leaves G (gexit, mret, a nested guarded fault).
+    logic [4:0] fflags_b0, fflags_b1, fflags;
+    logic [2:0] frm_b0, frm_b1, frm;
+    assign fflags  = !ENABLE_ZFINX ? 5'b0 : (G_on ? fflags_b1 : fflags_b0);
+    assign frm     = !ENABLE_ZFINX ? 3'b0 : (G_on ? frm_b1 : frm_b0);
+    assign frm_out = frm;
+
     // CSR read
     always_comb begin
         case (csr_addr)
+            12'h001: csr_rdata = {27'b0, fflags};
+            12'h002: csr_rdata = {29'b0, frm};
+            12'h003: csr_rdata = {24'b0, frm, fflags};
             12'h300: csr_rdata = mstatus;
             12'h301: csr_rdata = MISA;
             12'h305: csr_rdata = mtvec | {31'b0, vec_on};
@@ -494,6 +512,20 @@ module csr_unit
     assign en_tctl   = ENABLE_SDTRIG & (exc_valid ? (go & ~g_trap)
                                                   : (go & (s_mret | (s_csr & (csr_addr == CSR_TCONTROL)))));
 
+    // Zfinx: software writes (fflags, frm, fcsr) and the flags of a completing FP instruction go
+    // to the bank in force; genter clears the guarded one. fp_done already carries ~stall.
+    logic       wr_fflags, wr_frm;
+    logic       en_fflags, en_frm, en_fgen;
+    logic [4:0] nx_fflags;
+    logic [2:0] nx_frm;
+    assign wr_fflags = csr_go & ((csr_addr == 12'h001) | (csr_addr == 12'h003));
+    assign wr_frm    = csr_go & ((csr_addr == 12'h002) | (csr_addr == 12'h003));
+    assign en_fflags = (ENABLE_ZFINX & (wr_fflags | fp_done)) & ~exc_valid;
+    assign en_frm    = (ENABLE_ZFINX & wr_frm) & ~exc_valid;
+    assign en_fgen   = (ENABLE_ZFINX & go & s_genter) & ~exc_valid;
+    assign nx_fflags = fp_done ? (fflags | fp_flags) : csr_new_val[4:0];
+    assign nx_frm    = csr_addr[0] ? csr_new_val[7:5] : csr_new_val[2:0];
+
     // APRR: free until locked (b31, sticky). Once locked the mask can only tighten (AND):
     // dropped permissions never come back.
     logic [31:0] nx_aprr;
@@ -661,12 +693,22 @@ module csr_unit
             t_tdata2   <= 64'b0;
             tc_mte     <= 1'b0;
             tc_mpte    <= 1'b0;
+            fflags_b0  <= 5'b0;
+            fflags_b1  <= 5'b0;
+            frm_b0     <= 3'b0;
+            frm_b1     <= 3'b0;
             inhibit_cy <= 1'b0;
             inhibit_ir <= 1'b0;
             mie_r      <= 3'b0;
         end else begin
             if (en_mie) mie_r <= {csr_new_val[11], csr_new_val[7], csr_new_val[3]};
             if (en_mseccfg) useed <= csr_new_val[8];
+            if (en_fflags & ~G_on) fflags_b0 <= nx_fflags;
+            if (en_frm & ~G_on)    frm_b0    <= nx_frm;
+            if (en_fgen)                fflags_b1 <= 5'b0;
+            else if (en_fflags & G_on)  fflags_b1 <= nx_fflags;
+            if (en_fgen)                frm_b1    <= 3'b0;
+            else if (en_frm & G_on)     frm_b1    <= nx_frm;
             if (en_tsel) tsel <= csr_new_val[0];
             for (int i = 0; i < 2; i++) begin
                 if (en_tdata1[i]) begin
@@ -834,4 +876,12 @@ module csr_unit
         (exc_valid && go && g_trap) |=> ($stable(tc_mte) && $stable(tc_mpte)));
     assert property (@(posedge clk) disable iff (reset)
         (!exc_valid && go && s_gret) |=> ($stable(tc_mte) && $stable(tc_mpte)));
+    // Zfinx: guarded code never touches the kernel's fcsr, starts with a clear one, and an
+    // instruction that traps (or is interrupted) raises no flags.
+    assert property (@(posedge clk) disable iff (reset)
+        G_on |=> ($stable(fflags_b0) && $stable(frm_b0)));
+    assert property (@(posedge clk) disable iff (reset)
+        $rose(G_on) |-> (fflags_b1 == 5'b0 && frm_b1 == 3'b0));
+    assert property (@(posedge clk) disable iff (reset)
+        exc_valid |=> ($stable(fflags_b0) && $stable(fflags_b1)));
 endmodule

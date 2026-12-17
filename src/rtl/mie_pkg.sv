@@ -74,7 +74,7 @@ package mie_pkg;
                                           input logic pac, input logic ktrr, input logic mte,
                                           input logic aprr, input logic sprr, input logic gxf,
                                           input logic zicntr, input logic zkr,
-                                          input logic sdtrig);
+                                          input logic sdtrig, input logic zfinx);
         return (addr == 12'h300) || (addr == 12'h301)      // mstatus, misa
              || (addr == 12'h304) || (addr == 12'h305)      // mie, mtvec
              || (addr >= 12'h340 && addr <= 12'h344)         // mscratch, mepc, mcause, mtval, mip
@@ -96,6 +96,7 @@ package mie_pkg;
              || (zkr && (addr == 12'h015                           // seed
                          || addr == 12'h747 || addr == 12'h757))     // mseccfg, mseccfgh
              || (sdtrig && addr >= CSR_TSELECT && addr <= CSR_TCONTROL)   // tselect..tcontrol
+             || (zfinx && addr >= 12'h001 && addr <= 12'h003)             // fflags, frm, fcsr
              || (addr >= 12'hF11 && addr <= 12'hF14);        // mvendorid, marchid, mimpid, mhartid
     endfunction
 

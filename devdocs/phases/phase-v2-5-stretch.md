@@ -127,7 +127,7 @@ early tier and cost a level (54). Depth is unchanged on full (53/52) and max (55
 115,990 (+1.38% on the baseline), max 132,859 (+1.24%): over synth-check's 1% limit, so it fails
 on cells until the baseline is regenerated, which needs the user's approval.
 
-## 5.3 Zfinx: single-precision FP in the integer registers (`ENABLE_ZFINX`)
+## 5.3 Zfinx: single-precision FP in the integer registers (`ENABLE_ZFINX`): done
 
 Ratified Zfinx (v1.0), single precision only. The FP operations read and write the x
 registers: no FP register file, no `flw`/`fsw`/`fmv`, no `mstatus.FS` (reads 0), `misa.F`
@@ -160,8 +160,8 @@ stays 0 (Zfinx doesn't set it). GCC builds it as `-march=..._zfinx` (GCC 13 here
   subnormal). One fused multiply-add datapath serves `fadd`/`fsub`/`fmul`/`fmadd` and
   friends (b = 1.0 for add, c = -0 for multiply); a 2-bit-per-cycle digit recurrence serves
   `fdiv`/`fsqrt`; the rest (sign injection, min/max, compares, class, conversions) is a short
-  path. Each stage's depth stays under the core's critical path; the unit's result enters the
-  result mux from a register. A fetch-faulted instruction or an execute breakpoint starts
+  path. Each stage's depth stays under the core's critical path; the short path
+  runs on the result cycle, from the latched operands. A fetch-faulted instruction or an execute breakpoint starts
   nothing (as for the other units). No result cache.
 - **Off.** OP-FP / FMADD opcodes and 0x001-0x003 illegal; the off build proven equivalent to
   the previous commit.
@@ -178,6 +178,15 @@ results and flags bit-exact, and the latency per opcode constant (wired into `ma
 patterns, `frm`/`fflags`/`fcsr` behaviour, dynamic rounding, illegal rm, U-mode access, the
 GXF bank (guarded flags invisible to the kernel, kernel `frm` not seen by guarded code).
 `config_test`: the CSRs and an OP-FP instruction both ways.
+
+**As built.** As specified. Latency in cycles: short operations 2, float to integer 4, integer to
+float 5, add/multiply/fused 7, divide and square root 19. Off build vs the Sdtrig commit EQUIVALENT
+(3633/3633). `fpu_ref`: 45,100,224 operations against the host, 0 errors (make test runs fewer);
+25 FPU mutants and 19 decode/CSR mutants, all caught. zfinx_test 79 checks, including a timer
+interrupt landing on a divide. Depth unchanged (full 53/52, max 55/54): the first version was 4 levels
+deeper on ks-fast, because the FP opcodes were arms of the main decode case and the short operations
+ran in the start cycle, after the register read. Cells full 132,089 (+15.5% on the baseline,
+Sdtrig included), max 148,793 (+13.4%); the FPU alone is about 16,000.
 
 ## Later
 

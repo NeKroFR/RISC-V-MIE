@@ -12,10 +12,10 @@ Custom RV32IMAC core simulated via Verilator. One instruction per cycle; PAC (7 
 
 | Feature | Details |
 | ------- | ------- |
-| **ISA** | RV32IMAC + Zicsr + Zba/Zbb/Zbs + Zkr + Sdtrig + PAC (custom-0) + MTE (custom-1) + GXF (custom-2); each optional ([build your own core](#build-your-own-core)) |
+| **ISA** | RV32IMAC + Zicsr + Zba/Zbb/Zbs + Zkr + Sdtrig + Zfinx + PAC (custom-0) + MTE (custom-1) + GXF (custom-2); each optional ([build your own core](#build-your-own-core)) |
 | **Privilege** | M-mode + U-mode (trap entry/MRET, privilege enforcement) + orthogonal guarded (`G`) flag |
 | **PMP** | 4 entries by default, up to 16 — TOR, NA4, NAPOT modes; lock bit; U-mode enforcement; APRR mask + SPRR remap overlay |
-| **CSRs** | seed, mseccfg(h), tselect, tdata1–3, tinfo, tcontrol, mstatus, misa, mie, mip, mtvec, mcounteren, mcountinhibit, mcycle(h), minstret(h), cycle/time/instret(h), mepc, mcause, mtval, mscratch, pmpcfg0–3, pmpaddr0–15, pac_ia_key0–3, pac_da_key0–3, ktrr_base, ktrr_limit, ktrr_lock, mte_ctrl, mte_seed, mte_status, mte_fault_addr, aprr, aprr1–3, sprr, gxf_vec, gxf_ret, gxf_ctrl, gxf_tvec, gxf_epc, gxf_cause, gxf_tval |
+| **CSRs** | fflags, frm, fcsr, seed, mseccfg(h), tselect, tdata1–3, tinfo, tcontrol, mstatus, misa, mie, mip, mtvec, mcounteren, mcountinhibit, mcycle(h), minstret(h), cycle/time/instret(h), mepc, mcause, mtval, mscratch, pmpcfg0–3, pmpaddr0–15, pac_ia_key0–3, pac_da_key0–3, ktrr_base, ktrr_limit, ktrr_lock, mte_ctrl, mte_seed, mte_status, mte_fault_addr, aprr, aprr1–3, sprr, gxf_vec, gxf_ret, gxf_ctrl, gxf_tvec, gxf_epc, gxf_cause, gxf_tval |
 | **Memory** | 64 KiB IMEM + 64 KiB DMEM (Harvard) |
 | **I/O** | UART (TX/RX via DPI-C) |
 
@@ -62,17 +62,18 @@ CSRs trap as illegal instructions, and `misa` reports what is there.
 | `ENABLE_C` | 1 | compressed instructions (Zca): 16-bit forms, IALIGN 16 |
 | `ENABLE_ZKR` | 1 | entropy source: the `seed` CSR (SoC pins; Top has a simulation model), U-mode access via `mseccfg.USEED` |
 | `ENABLE_SDTRIG` | 1 | two address triggers (Sdtrig, `mcontrol6`): execute/load/store breakpoints for M-mode debuggers; inert while G = 1 |
+| `ENABLE_ZFINX` | 1 | single-precision floating point on the integer registers (Zfinx), `fcsr` banked across `genter` |
 
 Ready-made profiles live in `configs/`. Size and depth from `make synth-top CONFIG=...` (2-input
 gates and flops, the MTE tag RAM counted as flops; relative numbers, not a real library):
 
 | Profile | Contents | Cells | Logic levels |
 | ------- | -------- | ----: | -----------: |
-| `full` | everything | 114,405 | 53 |
-| `max` | everything, 16 PMP entries | 131,225 | 55 |
-| `mcu` | RV32IM + Zifencei + Zicntr + interrupts, 4 PMP entries, KTRR | 43,046 | 39 |
-| `rv32im` | RV32IM | 36,778 | 37 |
-| `minimal` | RV32I + Zicsr, M/U modes | 15,830 | 36 |
+| `full` | everything | 132,089 | 53 |
+| `max` | everything, 16 PMP entries | 148,793 | 55 |
+| `mcu` | RV32IM + Zifencei + Zicntr + interrupts, 4 PMP entries, KTRR | 43,069 | 39 |
+| `rv32im` | RV32IM | 36,796 | 37 |
+| `minimal` | RV32I + Zicsr, M/U modes | 15,846 | 36 |
 
 C costs 13 levels: in a single-cycle core the decompressor sits in front of decode, so the
 whole datapath waits for it. `full` without C is 40.

@@ -5,8 +5,8 @@
 # line into a real pass/fail exit code. Demo/interactive programs (no summary
 # line, or infinite loops) are timed out and reported SKIP — they never gate.
 # Also runs the QARMA-64 KAT (sim/verilator/kat/) and the muldiv-vs-C-model test
-# (sim/verilator/muldiv/) and the pmp_unit-vs-C-model test (sim/verilator/pmp/) as must-pass
-# steps.
+# (sim/verilator/muldiv/), the pmp_unit-vs-C-model test (sim/verilator/pmp/) and the
+# fpu_unit-vs-host test (sim/verilator/fpu/) as must-pass steps.
 #
 # Usage:  scripts/run_tests.sh            # run all self-checking programs
 #         scripts/run_tests.sh pac_test   # run one program by name
@@ -77,6 +77,16 @@ if { [ -z "$ONLY" ] || [ "$ONLY" = "rvc_ref" ]; } && cfg has c; then
     else
         printf "  %-20s FAIL\n" "rvc_ref"; fail=$((fail+1)); failed_list="$failed_list rvc_ref"
         printf '%s\n' "$rv_out" | grep -E "MISMATCH|rvc_check|Error" | head -20 | sed 's/^/      /'
+    fi
+fi
+
+if { [ -z "$ONLY" ] || [ "$ONLY" = "fpu_ref" ]; } && cfg has zfinx; then
+    echo "== fpu_unit vs host floating point =="
+    if fp_out="$(make -C "$ROOT/sim/verilator/fpu" run 2>&1)"; then
+        printf "  %-20s PASS\n" "fpu_ref"; pass=$((pass+1))
+    else
+        printf "  %-20s FAIL\n" "fpu_ref"; fail=$((fail+1)); failed_list="$failed_list fpu_ref"
+        printf '%s\n' "$fp_out" | grep -E "FAIL|errs=|Error|Assertion" | head -20 | sed 's/^/      /'
     fi
 fi
 

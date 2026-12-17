@@ -13,7 +13,7 @@
 #   config.py list              the profiles
 #
 # Feature tokens (for programs/<name>/requires): m pac ktrr mte emte aprr sprr gxf zifencei
-# zicntr irq a zba zbb zbs c zkr sdtrig, and pmpN (at least N PMP entries).
+# zicntr irq a zba zbb zbs c zkr sdtrig zfinx, and pmpN (at least N PMP entries).
 import os
 import sys
 
@@ -22,7 +22,7 @@ DEFAULTS = {"ENABLE_M": 1, "ENABLE_PAC": 1, "ENABLE_KTRR": 1, "PMP_ENTRIES": 4,
             "ENABLE_MTE": 1, "ENABLE_EMTE": 1, "ENABLE_APRR": 1, "ENABLE_SPRR": 1,
             "ENABLE_GXF": 1, "ENABLE_ZIFENCEI": 1, "ENABLE_ZICNTR": 1, "ENABLE_IRQ": 1,
             "ENABLE_A": 1, "ENABLE_ZBA": 1, "ENABLE_ZBB": 1, "ENABLE_ZBS": 1, "ENABLE_C": 1,
-            "ENABLE_ZKR": 1, "ENABLE_SDTRIG": 1}
+            "ENABLE_ZKR": 1, "ENABLE_SDTRIG": 1, "ENABLE_ZFINX": 1}
 
 
 def load(name):
@@ -84,7 +84,7 @@ def main():
         print("rv32i" + ("m" if p["ENABLE_M"] else "") + ("a" if p["ENABLE_A"] else "")
               + ("c" if p["ENABLE_C"] else "") + "_zicsr"
               + ("_zifencei" if p["ENABLE_ZIFENCEI"] else "")
-              + "".join(f"_{z}" for z in ("zba", "zbb", "zbs") if p[f"ENABLE_{z.upper()}"]))
+              + "".join(f"_{z}" for z in ("zba", "zbb", "zbs", "zfinx") if p[f"ENABLE_{z.upper()}"]))
     elif what == "features":
         print(" ".join(features(p)))
     elif what == "has":

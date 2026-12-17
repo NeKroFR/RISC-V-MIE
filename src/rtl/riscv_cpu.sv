@@ -22,7 +22,8 @@ module riscv_cpu
     parameter bit ENABLE_ZBS      = 1'b1,   // single-bit ops: bset/bclr/binv/bext (+ immediates)
     parameter bit ENABLE_C        = 1'b1,   // compressed instructions (Zca): IALIGN 16
     parameter bit ENABLE_ZKR      = 1'b1,   // entropy source: the seed CSR (es_* pins), mseccfg.USEED
-    parameter bit ENABLE_SDTRIG   = 1'b1    // two address triggers (tselect..tcontrol), breakpoint only
+    parameter bit ENABLE_SDTRIG   = 1'b1,   // two address triggers (tselect..tcontrol), breakpoint only
+    parameter bit ENABLE_ZFINX    = 1'b1    // single-precision FP in the integer registers, fcsr
 ) (
     input logic clk,
     input logic reset,
@@ -145,6 +146,12 @@ module riscv_cpu
     logic [31:0] muldiv_result;
     assign muldiv_start = is_muldiv & ~muldiv_busy;
 
+    // Zfinx (multi-cycle, on the stall path; 0 without ENABLE_ZFINX)
+    logic        is_fp, fpu_valid, fpu_busy;
+    logic [4:0]  fp_op, fpu_flags;
+    logic [2:0]  frm;
+    logic [31:0] fpu_result;
+
     assign is_aut       = is_pac & insn[25];   // funct7[0]: 0=sign, 1=auth
     assign pac_is_da    = insn[12];            // funct3[0]: 0=IA key, 1=DA key
     assign pac_key_selected = pac_is_da ? pac_da_key : pac_ia_key;
@@ -161,12 +168,13 @@ module riscv_cpu
     assign pac_auth_fail = is_aut & qarma_valid & (qarma_result[31:0] != rd3);
 
     // Stall the whole pipeline while a multi-cycle unit is running (QARMA for PAC,
-    // muldiv_unit for RV32M).
+    // muldiv_unit for RV32M, fpu_unit for Zfinx).
     logic stall;
     // WFI waits here until an interrupt is pending and enabled in mie (is_wfi needs IRQ).
     logic is_wfi, wfi_wake, irq_take;
     logic is_lr, is_sc, is_amo;   // A extension (0 without ENABLE_A)
-    assign stall = ((is_pac & ~qarma_valid) | (is_muldiv & ~muldiv_valid) | (is_wfi & ~wfi_wake))
+    assign stall = ((is_pac & ~qarma_valid) | (is_muldiv & ~muldiv_valid) | (is_wfi & ~wfi_wake)
+                    | (is_fp & ~fpu_valid))
                    & ~f_front;
 
     // Fetch. With C (IALIGN 16) an instruction can start at pc[1] = 1: its low half is then
@@ -226,7 +234,7 @@ module riscv_cpu
     controller #(
         .ENABLE_M(ENABLE_M), .ENABLE_PAC(ENABLE_PAC), .ENABLE_MTE(ENABLE_MTE), .ENABLE_GXF(ENABLE_GXF),
         .ENABLE_ZIFENCEI(ENABLE_ZIFENCEI), .ENABLE_IRQ(ENABLE_IRQ), .ENABLE_A(ENABLE_A),
-        .ENABLE_ZBA(ENABLE_ZBA), .ENABLE_ZBB(ENABLE_ZBB), .ENABLE_ZBS(ENABLE_ZBS)
+        .ENABLE_ZBA(ENABLE_ZBA), .ENABLE_ZBB(ENABLE_ZBB), .ENABLE_ZBS(ENABLE_ZBS), .ENABLE_ZFINX(ENABLE_ZFINX)
     ) ctrl (
         .opcode(insn[6:0]),
         .funct3(insn[14:12]),
@@ -256,6 +264,9 @@ module riscv_cpu
         .is_lr(is_lr),
         .is_sc(is_sc),
         .is_amo(is_amo),
+        .frm(frm),
+        .is_fp(is_fp),
+        .fp_op(fp_op),
         .priv_mode(priv_mode)
     );
 
@@ -297,7 +308,7 @@ module riscv_cpu
                            & (~csr_writes | ((priv_mode == 2'b00) & ~mseccfg_useed));
     assign csr_unimpl = csr_ro_write | (is_csr & ~is_known_csr(insn[31:20], PMP_ENTRIES, ENABLE_PAC, ENABLE_KTRR,
                                                 ENABLE_MTE, ENABLE_APRR, ENABLE_SPRR, ENABLE_GXF,
-                                                ENABLE_ZICNTR, ENABLE_ZKR, ENABLE_SDTRIG))
+                                                ENABLE_ZICNTR, ENABLE_ZKR, ENABLE_SDTRIG, ENABLE_ZFINX))
                       | csr_cnt_denied | csr_seed_denied;
 
     assign is_load = (insn[6:0] == 7'b0000011) | is_lr;   // LR.W is a word load
@@ -599,7 +610,7 @@ module riscv_cpu
         .ENABLE_SPRR(ENABLE_SPRR), .ENABLE_GXF(ENABLE_GXF), .ENABLE_ZICNTR(ENABLE_ZICNTR),
         .ENABLE_IRQ(ENABLE_IRQ), .ENABLE_A(ENABLE_A), .ENABLE_C(ENABLE_C),
         .ENABLE_B(ENABLE_ZBA && ENABLE_ZBB && ENABLE_ZBS), .ENABLE_ZKR(ENABLE_ZKR),
-        .ENABLE_SDTRIG(ENABLE_SDTRIG)
+        .ENABLE_SDTRIG(ENABLE_SDTRIG), .ENABLE_ZFINX(ENABLE_ZFINX)
     ) csr (
         .clk(clk),
         .reset(reset),
@@ -630,6 +641,7 @@ module riscv_cpu
         .mseccfg_useed_out(mseccfg_useed),
         .tr_exec(tr_exec), .tr_load(tr_load), .tr_store(tr_store), .tr_m(tr_m), .tr_u(tr_u),
         .tr_napot(tr_napot), .tr_tdata2(tr_tdata2), .tr_mte(tr_mte),
+        .frm_out(frm), .fp_done(is_fp & fpu_valid), .fp_flags(fpu_flags),
         .irq_msip(irq_msip), .irq_mtip(irq_mtip), .irq_meip(irq_meip), .mtime(mtime),
         .is_wfi(is_wfi), .irq_take(irq_take), .irq_cause(irq_cause), .wfi_wake(wfi_wake),
         .pmpcfg_out(pmpcfg),
@@ -656,6 +668,10 @@ module riscv_cpu
     logic reg_write_gated;
     assign reg_write_gated = (reg_write & ~ret_taken & ~stall) & ~exc_valid;   // late term last (C11)
 
+    // The fused FP opcodes are 100xx11; without Zfinx they are illegal and the port stays rd's.
+    logic [4:0] rs3;
+    assign rs3 = (ENABLE_ZFINX && insn[6:4] == 3'b100) ? insn[31:27] : insn[11:7];
+
     reg_file register_file_inst (
         .clk(clk),
         .rs1(insn[19:15]),
@@ -665,7 +681,7 @@ module riscv_cpu
         .we3(reg_write_gated),
         .rd1(rd1),
         .rd2(rd2),
-        .rd_addr2(insn[11:7]),      // 3rd port: reads reg[rd] for AUT
+        .rd_addr2(rs3),             // 3rd port: reg[rd] for AUT, rs3 for the fused FP ops
         .rd3(rd3)
     );
 
@@ -693,6 +709,31 @@ module riscv_cpu
         .valid(muldiv_valid),
         .busy(muldiv_busy)
     );
+
+    // Single-precision FP on the integer registers (result_src 1100). The rounding mode is the
+    // instruction's, or frm when it says dynamic (7); the controller has checked it.
+    if (ENABLE_ZFINX) begin : g_fpu
+        fpu_unit fpu (
+            .clk(clk),
+            .reset(reset),
+            .start(is_fp & ~fpu_busy),
+            .kill(f_front),
+            .op(fp_op),
+            .rm((insn[14:12] == 3'd7) ? frm : insn[14:12]),
+            .a(rd1),
+            .b(rd2),
+            .c(rd3),
+            .result(fpu_result),
+            .flags(fpu_flags),
+            .valid(fpu_valid),
+            .busy(fpu_busy)
+        );
+    end else begin : g_no_fpu
+        assign fpu_result = 32'b0;
+        assign fpu_flags  = 5'b0;
+        assign fpu_valid  = 1'b0;
+        assign fpu_busy   = 1'b0;
+    end
 
     assign src_b = alu_src ? imm_ext : rd2;
     alu core_alu (
@@ -849,6 +890,7 @@ module riscv_cpu
             4'b1001: result = muldiv_result;      // RV32M (iterative)
             4'b1010: result = {31'b0, ~sc_ok};    // SC.W: 0 = stored, 1 = failed
             4'b1011: result = bitmanip_result;    // Zba/Zbb/Zbs
+            4'b1100: result = fpu_result;         // Zfinx (multi-cycle)
             default: result = 32'b0;
         endcase
     end
@@ -874,6 +916,8 @@ module riscv_cpu
         f_front |-> (!stall && !qarma_start));
     assert property (@(posedge clk) disable iff (reset)
         (f_front && !muldiv_busy) |=> !muldiv_busy);
+    assert property (@(posedge clk) disable iff (reset)
+        (f_front && !fpu_busy) |=> !fpu_busy);
     // Sdtrig: no trigger fires while G = 1 or without the feature, and a fired one reports
     // pc (execute) or the access address (load/store) as mtval.
     assert property (@(posedge clk) disable iff (reset)

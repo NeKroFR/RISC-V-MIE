@@ -66,6 +66,9 @@
 #ifndef CFG_SDTRIG
 #define CFG_SDTRIG 1
 #endif
+#ifndef CFG_ZFINX
+#define CFG_ZFINX 1
+#endif
 #define CLINT_MTIMECMP_LO (*(volatile uint32_t *)0x02004000)
 #define CLINT_MTIMECMP_HI (*(volatile uint32_t *)0x02004004)
 
@@ -292,6 +295,15 @@ int main(void) {
     print("[SDTRIG]\n");
     CSR(0x7A0, CFG_SDTRIG); CSR(0x7A1, CFG_SDTRIG); CSR(0x7A2, CFG_SDTRIG);
     CSR(0x7A3, CFG_SDTRIG); CSR(0x7A4, CFG_SDTRIG); CSR(0x7A5, CFG_SDTRIG);
+
+    // Zfinx: the three user CSRs, an OP-FP and a fused instruction (x0 destinations).
+    print("[ZFINX]\n");
+    CSR(0x001, CFG_ZFINX); CSR(0x002, CFG_ZFINX); CSR(0x003, CFG_ZFINX);
+    PROBE("  fadd.s",          CFG_ZFINX, ".insn r 0x53, 0, 0, x0, x0, x0");
+    PROBE("  fmadd.s",         CFG_ZFINX, ".insn r 0x43, 0, 0, x0, x0, x0");
+    PROBE("  fadd.d (fmt D)",  0,         ".insn r 0x53, 0, 1, x0, x0, x0");
+    PROBE("  fadd.s rm=5",     0,         ".insn r 0x53, 5, 0, x0, x0, x0");
+    PROBE("  fmv.x.w",         0,         ".insn r 0x53, 0, 0x70, x0, x0, x0");
 
     // PAC (custom-0). Present: the sign ops run (an AUT would fault on a mismatch, cause 18,
     // which pac_test covers). Absent: sign and auth, both keys, all trap.

@@ -9,7 +9,8 @@ module controller #(
     parameter bit ENABLE_A    = 1'b1,
     parameter bit ENABLE_ZBA  = 1'b1,
     parameter bit ENABLE_ZBB  = 1'b1,
-    parameter bit ENABLE_ZBS  = 1'b1
+    parameter bit ENABLE_ZBS  = 1'b1,
+    parameter bit ENABLE_ZFINX = 1'b1
 ) (
     input logic [6:0] opcode,
     input logic [2:0] funct3,
@@ -39,6 +40,9 @@ module controller #(
     output logic is_lr,       // LR.W  (A): a word load that sets the reservation
     output logic is_sc,       // SC.W  (A): a word store if the reservation holds; rd = 0/1
     output logic is_amo,      // AMO*.W (A): rd = mem[rs1], mem[rs1] = op(mem[rs1], rs2)
+    input  logic [2:0] frm,   // fcsr.frm, the dynamic rounding mode (Zfinx)
+    output logic is_fp,       // Zfinx op -> multi-cycle fpu_unit (result_src 1100)
+    output logic [4:0] fp_op, // fpu_unit's OP_* code
     input  logic [1:0] priv_mode   // 11=M, 00=U
 );
     logic [1:0] alu_op;
@@ -75,6 +79,37 @@ module controller #(
             default: ;
         endcase
     end
+
+    // Zfinx: the legal encodings and fpu_unit's op code. Single precision only (fmt 00). An op
+    // that rounds needs a valid rounding mode: static 0..4, or dynamic (7) with frm 0..4.
+    logic fp_ok, rm_ok;
+    assign rm_ok = (funct3 <= 3'd4) | ((funct3 == 3'd7) & (frm <= 3'd4));
+    always_comb begin
+        fp_ok = 1'b0;
+        fp_op = 5'd0;
+        if (!opcode[4]) begin                    // FMADD / FMSUB / FNMSUB / FNMADD (100xx11)
+            fp_ok = rm_ok;
+            fp_op = 5'd3 + {3'b0, opcode[3:2]};
+        end else case (funct7[6:2])              // OP-FP (1010011)
+            5'b00000: begin fp_ok = rm_ok; fp_op = 5'd0; end                         // fadd
+            5'b00001: begin fp_ok = rm_ok; fp_op = 5'd1; end                         // fsub
+            5'b00010: begin fp_ok = rm_ok; fp_op = 5'd2; end                         // fmul
+            5'b00011: begin fp_ok = rm_ok; fp_op = 5'd7; end                         // fdiv
+            5'b01011: begin fp_ok = rm_ok & (rs2f == 5'd0); fp_op = 5'd8; end        // fsqrt
+            5'b00100: begin fp_ok = funct3 <= 3'd2; fp_op = 5'd9 + {3'b0, funct3[1:0]}; end  // fsgnj(n/x)
+            5'b00101: begin fp_ok = funct3 <= 3'd1; fp_op = 5'd12 + {4'b0, funct3[0]}; end   // fmin/fmax
+            5'b10100: begin fp_ok = funct3 <= 3'd2; fp_op = 5'd16 - {3'b0, funct3[1:0]}; end // fle/flt/feq
+            5'b11100: begin fp_ok = (funct3 == 3'd1) & (rs2f == 5'd0); fp_op = 5'd17; end    // fclass
+            5'b11000: begin fp_ok = rm_ok & (rs2f[4:1] == 4'd0); fp_op = 5'd18 + {4'b0, rs2f[0]}; end // fcvt.w[u].s
+            5'b11010: begin fp_ok = rm_ok & (rs2f[4:1] == 4'd0); fp_op = 5'd20 + {4'b0, rs2f[0]}; end // fcvt.s.w[u]
+            default: ;
+        endcase
+        if (funct7[1:0] != 2'b00) fp_ok = 1'b0;
+    end
+    // Decoded beside the opcode case below, which only sees it in its default arm: five more arms
+    // there would put 3 to 5 levels on every control signal, and so on the critical path.
+    assign is_fp = ENABLE_ZFINX & fp_ok
+                 & ((opcode == 7'b1010011) | ((opcode[6:4] == 3'b100) & (opcode[1:0] == 2'b11)));
 
     always_comb begin
         reg_write = 0;
@@ -263,7 +298,10 @@ module controller #(
                 end
             end
             default: begin
-                trap_cause = 4'd2; // anything else is illegal
+                if (is_fp) begin       // Zfinx
+                    reg_write = 1;
+                    result_src = 4'b1100;
+                end else trap_cause = 4'd2; // anything else is illegal
             end
         endcase
     end

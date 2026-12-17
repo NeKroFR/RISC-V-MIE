@@ -44,6 +44,7 @@ cpu: "RISC-V CPU" {
   controller:  "Controller"       { class: control }
   alu:         "ALU\nRV32I"       { class: datapath }
   muldiv:      "Mul/Div\nMUL 2 / DIV 9 cyc" { class: datapath }
+  fpu:         "FPU (Zfinx)\n2 to 7 cyc, DIV / SQRT 19" { class: datapath }
   reg_file:    "Reg File\n32x32"  { class: datapath }
   qarma:       "QARMA-64-5\n7 cyc" { class: crypto }
   agu:         "AGU\nrs1 + imm"     { class: datapath }
@@ -60,6 +61,7 @@ cpu: "RISC-V CPU" {
   reg_file    -> alu:        rd1,rd2
   reg_file    -> qarma:      rd1,rd2
   reg_file    -> muldiv:     rd1,rd2
+  reg_file    -> fpu:        rd1,rd2,rd3
   reg_file    -> fault_merge: rd3
   alu         -> result_mux: alu_res
   reg_file    -> agu:        rd1
@@ -71,6 +73,7 @@ cpu: "RISC-V CPU" {
   agu         -> fault_merge: ktrr_chk
   qarma       -> result_mux: pac_res
   muldiv      -> result_mux: muldiv_res
+  fpu         -> result_mux: fpu_res
   mte         -> result_mux: irg_res,ldg_res
   csr         -> result_mux: csr_rd
   result_mux  -> reg_file:   wb
@@ -80,6 +83,7 @@ cpu: "RISC-V CPU" {
   controller  -> result_mux:  rsel
   controller  -> qarma:       is_pac
   controller  -> muldiv:      is_muldiv
+  controller  -> fpu:         is_fp,fp_op
   controller  -> fault_merge: ctrl_trap
   controller  -> csr:         genter/gexit/gret
   csr         -> controller:  priv
@@ -93,6 +97,8 @@ cpu: "RISC-V CPU" {
   # csr fan-out
   csr -> pmp:   pmp_cfg,aprr_mask,sprr_lut
   csr -> qarma: keys
+  csr -> fpu:   frm
+  fpu -> csr:   fflags
   csr -> mte:   mte_ctrl,seed
   mte -> csr:   async_set
   csr -> pc:    trap_pc,genter/gexit

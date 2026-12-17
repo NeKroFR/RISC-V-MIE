@@ -30,6 +30,7 @@ nothing commits and the core traps.
 | Zicsr | CSRRW, CSRRS, CSRRC, CSRRWI, CSRRSI, CSRRCI |
 | Zkr | the `seed` CSR: 16 bits from the SoC's entropy source (see [Entropy source](#entropy-source-zkr)) |
 | Sdtrig | two address triggers (execute / load / store, equal or NAPOT) raising a breakpoint (see [Triggers](#triggers-sdtrig)) |
+| Zfinx | single-precision FADD.S ... FMADD.S, FDIV.S, FSQRT.S, conversions, compares on the integer registers (see [Floating point](#floating-point-zfinx)) |
 | Zifencei | FENCE.I (a no-op: no cache, and a store to IMEM is visible to the next fetch) |
 | Zicntr | RDCYCLE, RDTIME, RDINSTRET (+ high halves) |
 | Machine mode | MRET; WFI (waits for an interrupt; a no-op without `ENABLE_IRQ`) |
@@ -42,7 +43,7 @@ nothing commits and the core traps.
 The optional features are parameters on `Top` (passed to `riscv_cpu`): `ENABLE_M`,
 `ENABLE_PAC`, `ENABLE_KTRR`, `PMP_ENTRIES` (0 to 16, default 4), `ENABLE_MTE`, `ENABLE_EMTE`,
 `ENABLE_APRR`, `ENABLE_SPRR`, `ENABLE_GXF`, `ENABLE_ZIFENCEI`, `ENABLE_ZICNTR`,
-`ENABLE_IRQ`, `ENABLE_A`, `ENABLE_ZBA`, `ENABLE_ZBB`, `ENABLE_ZBS`, `ENABLE_C`, `ENABLE_ZKR`, `ENABLE_SDTRIG`. All default to on. Profiles are in `configs/`.
+`ENABLE_IRQ`, `ENABLE_A`, `ENABLE_ZBA`, `ENABLE_ZBB`, `ENABLE_ZBS`, `ENABLE_C`, `ENABLE_ZKR`, `ENABLE_SDTRIG`, `ENABLE_ZFINX`. All default to on. Profiles are in `configs/`.
 
 ![Configuration](./img/config.svg)
 
@@ -249,6 +250,9 @@ set by hardware, grey reads 0.
 | `0x342` | mcause | trap cause |
 | `0x343` | mtval | trap value |
 | `0x344` | mip | pending MSIP (b3), MTIP (b7), MEIP (b11): follow the pins, writes ignored |
+| `0x001` | fflags | Zfinx: sticky exception flags NV, DZ, OF, UF, NX (b4..b0); U-mode may access it |
+| `0x002` | frm | Zfinx: the dynamic rounding mode (b2..b0); U-mode may access it |
+| `0x003` | fcsr | Zfinx: frm (b7..b5) and fflags (b4..b0) together |
 | `0x747` | mseccfg | Zkr: USEED (b8) lets U-mode access `seed` (reset 0); other bits read 0 |
 | `0x757` | mseccfgh | Zkr: reads 0 |
 | `0x7A0` | tselect | Sdtrig: which trigger `tdata1`/`tdata2` show, 0 or 1 ([Triggers](#triggers-sdtrig)) |
@@ -647,18 +651,39 @@ monitor, a debugger stub, a kernel watching U-mode). `tselect` picks the trigger
 `tcontrol` across a trap, `mret` and a guarded exception, the priority over a fetch fault, a
 misaligned access and a PMP fault, LR/SC/AMO, a tagged pointer with MTE on, and G = 1.
 
+### Floating point (Zfinx)
+
+`ENABLE_ZFINX`: ratified Zfinx, single precision only. FP instructions read and write the `x`
+registers, so there is no FP register file, no `flw`/`fsw`/`fmv` and no `mstatus.FS`.
+`fpu_unit.sv` does the arithmetic (see [Multi-cycle units](#multi-cycle-units)).
+
+- **Arithmetic.** Subnormals in hardware, the five rounding modes (static, or `frm` when the
+  instruction says dynamic), tininess after rounding, canonical NaN results, one rounding for
+  the fused forms. A reserved rounding mode (5, 6, or dynamic with `frm` above 4) and any other
+  format are illegal.
+- **Third operand.** The fused forms read `rs3` through the register file's third port, the one
+  `AUT` reads `rd` with.
+- **Flags** accrue in `fflags` when the instruction completes; one that traps or is interrupted
+  raises none.
+- **GXF.** `fcsr` has two banks, picked by `G`. `genter` clears the guarded one. The kernel never
+  sees the flags guarded code raised (an inexact result says something about its operands), and
+  its `frm` doesn't steer guarded results.
+
+`sim/verilator/fpu` checks the unit bit for bit (result, flags, latency) against the host's
+floating point; `zfinx_test` checks it in the core.
+
 ## Multi-cycle units
 
-PAC and RV32M stall the core while they run. The PC, register writes, stores, CSR writes and
+PAC, RV32M and Zfinx stall the core while they run. The PC, register writes, stores, CSR writes and
 trap entry are all held (only `mcycle` keeps counting, since it counts clocks):
 
 ```
-stall = ((is_pac & ~qarma_valid) | (is_muldiv & ~muldiv_valid) | (is_wfi & ~wfi_wake))
-        & ~f_ifetch
+stall = ((is_pac & ~qarma_valid) | (is_muldiv & ~muldiv_valid) | (is_wfi & ~wfi_wake)
+         | (is_fp & ~fpu_valid)) & ~f_front
 ```
 
-A fetch-faulted instruction neither stalls nor starts a unit (`qarma_start` and the muldiv
-FSM are gated by `~f_ifetch`; the muldiv `start` still drives operand isolation, which keeps
+`f_front` is a fetch fault or an execute breakpoint. Such an instruction neither stalls nor
+starts a unit (`qarma_start`, the muldiv FSM and the FPU's are gated by `~f_front`; the muldiv `start` still drives operand isolation, which keeps
 the gate off the deep path).
 
 ![Timing](./img/timing.svg)
@@ -678,6 +703,10 @@ side channel.
   computed once at the start. The start cycle also does the first digit: the remainder is 0
   there, so that digit is just the top 4 bits of the dividend over a divisor below 16, a
   256-entry table.
+- **Floating point:** one fused multiply-add path for add, subtract, multiply and the fused
+  forms (7 cycles); a 2-bit-per-cycle recurrence for divide and square root (19); conversions
+  to integer 4, from integer 5; sign injection, min/max, compares and class 2. Zeros,
+  infinities, NaNs and subnormals take as long as anything else.
 
 ## Critical path
 
@@ -711,7 +740,8 @@ All in `src/rtl/`.
 | `bitmanip_unit.sv` | Zba/Zbb/Zbs (one cycle; log-depth `clz`/`ctz`/`cpop`) |
 | `rvc_expand.sv` | Zca decompressor: a 16-bit instruction to its 32-bit twin |
 | `muldiv_unit.sv` | RV32M multiply/divide |
-| `reg_file.sv` | 32 x 32 registers, 3 read ports (the third for AUT's `rd`) |
+| `fpu_unit.sv` | Zfinx single-precision unit |
+| `reg_file.sv` | 32 x 32 registers, 3 read ports (the third for AUT's `rd` and the fused FP ops' `rs3`) |
 | `csr_unit.sv` | CSRs, trap entry/return, GXF flags |
 | `pmp_unit.sv` | PMP + SPRR + APRR |
 | `mte_unit.sv` | tag RAM, tag check, IRG/STG/LDG |
@@ -728,7 +758,7 @@ refused loads from having side effects (like eating a UART byte).
 
 | Command | Checks |
 |---------|--------|
-| `make test` | QARMA test vectors, 49 riscv-tests, the PMP/MUL-DIV C models, the decompressor against objdump, every program in `programs/` (with assertions on); on a build with C the programs are compiled compressed |
+| `make test` | QARMA test vectors, 49 riscv-tests, the PMP/MUL-DIV C models, the FPU against the host's floating point, the decompressor against objdump, every program in `programs/` (with assertions on); on a build with C the programs are compiled compressed |
 | `make test CONFIG=<profile>` | the same on another configuration; programs it can't run are skipped |
 | `make test-configs` | `make test` on every profile in `configs/` |
 | `make config-sweep` | each feature off on its own (and all off): `config_test` checks what's in works and what's out traps |

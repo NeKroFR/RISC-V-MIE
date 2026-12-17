@@ -20,7 +20,8 @@ module Top #(
     parameter bit ENABLE_ZBS      = 1'b1,
     parameter bit ENABLE_C        = 1'b1,
     parameter bit ENABLE_ZKR      = 1'b1,
-    parameter bit ENABLE_SDTRIG   = 1'b1
+    parameter bit ENABLE_SDTRIG   = 1'b1,
+    parameter bit ENABLE_ZFINX    = 1'b1
 ) (
     input logic clk,
     input logic reset,
@@ -168,7 +169,7 @@ module Top #(
         .ENABLE_IRQ(ENABLE_IRQ), .ENABLE_A(ENABLE_A),
         .ENABLE_ZBA(ENABLE_ZBA), .ENABLE_ZBB(ENABLE_ZBB), .ENABLE_ZBS(ENABLE_ZBS),
         .ENABLE_C(ENABLE_C), .ENABLE_ZKR(ENABLE_ZKR),
-        .ENABLE_SDTRIG(ENABLE_SDTRIG)
+        .ENABLE_SDTRIG(ENABLE_SDTRIG), .ENABLE_ZFINX(ENABLE_ZFINX)
     ) cpu (
         .clk(clk),
         .reset(reset),

@@ -32,7 +32,7 @@ python3 scripts/ys_pp.py "$TMP" src/rtl/*.sv
 
 # Leaf modules on the single-cycle datapath. qarma64 is multi-cycle (own stall) and slow to
 # map, so it is omitted; add it here if you want its inter-register depth too.
-MODULES="${SYNTH_MODULES:-alu bitmanip_unit rvc_expand muldiv_unit controller reg_file pmp_unit mte_unit}"
+MODULES="${SYNTH_MODULES:-alu bitmanip_unit rvc_expand muldiv_unit fpu_unit controller reg_file pmp_unit mte_unit}"
 
 printf "%-14s %s\n" "module" "longest comb. path (2-input gates)"
 printf "%-14s %s\n" "--------------" "----------------------------------"
