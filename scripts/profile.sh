@@ -47,7 +47,7 @@ open(p, "w").write(s[:i] + prof.lstrip("\n") + s[i+len("endmodule"):])   # prof 
 EOF
 
 SRCS="$WORK/rtl/mie_pkg.sv $(ls "$WORK"/rtl/*.sv | grep -v mie_pkg | sort | tr '\n' ' ')"
-( cd "$WORK/sim" && verilator -Wall --cc --exe --build -j 0 --assert --top-module Top \
+( cd "$WORK/sim" && verilator -Wall --cc --exe --build --build-jobs 0 --verilate-jobs 1 --assert --top-module Top \
     -Wno-DECLFILENAME -Wno-WIDTHEXPAND -Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM -Wno-PINMISSING \
     -Wno-CASEINCOMPLETE -Wno-WIDTHTRUNC -Wno-BLKSEQ --x-initial unique tb.cpp $SRCS >/dev/null 2>"$WORK/build.log" ) \
     || { echo "profile model build failed:"; cat "$WORK/build.log"; exit 2; }

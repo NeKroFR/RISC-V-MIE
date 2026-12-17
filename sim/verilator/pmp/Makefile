@@ -8,7 +8,7 @@ N ?= 300000
 run: run4 run8 run16
 
 run%:
-	verilator --cc --exe --build --assert -Wno-fatal -j 0 -CFLAGS -O2 -CFLAGS -DNPV=$* \
+	verilator --cc --exe --build --assert -Wno-fatal --build-jobs 0 --verilate-jobs 1 -CFLAGS -O2 -CFLAGS -DNPV=$* \
 	  -GNP=$* -GFETCH_HI=1 --top-module pmp_unit --Mdir obj_dir$* $(RTL_DIR)/pmp_unit.sv tb.cpp -o tb
 	./obj_dir$*/tb $(N)
 

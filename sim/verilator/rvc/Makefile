@@ -7,7 +7,7 @@ run: obj_dir/tb
 	python3 ../../../scripts/rvc_check.py obj_dir/expand.txt
 
 obj_dir/tb: $(RTL_DIR)/rvc_expand.sv tb.cpp
-	verilator --cc --exe --build --assert -Wno-fatal -j 0 --top-module rvc_expand \
+	verilator --cc --exe --build --assert -Wno-fatal --build-jobs 0 --verilate-jobs 1 --top-module rvc_expand \
 	  --Mdir obj_dir $(RTL_DIR)/rvc_expand.sv tb.cpp -o tb
 
 clean:

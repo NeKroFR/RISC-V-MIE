@@ -10,7 +10,7 @@ V_SOURCES  = $(V_PKGS) $(filter-out $(V_PKGS),$(shell find $(RTL_DIR) -name '*.s
 VPARAMS ?=
 OBJ_DIR ?= obj_dir
 
-VERILATOR_FLAGS = -Wall --cc --exe --build -j 0 --assert --Mdir $(OBJ_DIR) $(VPARAMS) \
+VERILATOR_FLAGS = -Wall --cc --exe --build --build-jobs 0 --verilate-jobs 1 --assert --Mdir $(OBJ_DIR) $(VPARAMS) \
                   --top-module $(TOP_MODULE) \
                   -Wno-DECLFILENAME \
                   -Wno-WIDTHEXPAND \
