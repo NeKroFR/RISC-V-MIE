@@ -3,7 +3,10 @@
 All eight Memory Integrity Enforcement primitives are implemented and verified (see README's
 Security Features table): PAC, PMP, KTRR, MTE, EMTE, APRR, SPRR, GXF. Phase V verification is
 complete: QARMA-64 KAT (two vectors), per-unit SVA (run under `--assert` on every `make test`),
-and a `riscv-tests` conformance subset (`programs/riscv-tests/`, 10/10).
+and the upstream `riscv-tests` (`programs/riscv-tests/`, 99 gated).
+
+The v2 roadmap (modular core, interrupts, A, Zb*, C, Zkr, Sdtrig, Zfinx) is done through phase 5:
+specs and as-built notes in `devdocs/phases/phase-v2-*.md`.
 
 Two external audit passes have run; all findings are fixed (see repo-root `audit-report.md`
 and `devdocs/STATE.md`'s decision log): A1/B1 (GXF guarded exceptions + trap stall-gating),
@@ -27,8 +30,6 @@ Open (perf follow-ups, ranked in devdocs/perf/REPORT.md):
 
 Remaining (environment-limited, not code gaps):
 
-- Vendored the full upstream `rv32ui`/`rv32um` `riscv-tests` suite (51 tests; 49 gated as
-  `riscv_tests` in `make test`, 2 excluded by design — see `programs/riscv-tests/vendor/NOTICE.md`).
 - Formal STA (real ns / Fmax) on a target PDK or FPGA — needs synthesis+timing tooling and a
   cell library. The relative logic-depth pass (`make synth`) is done and the critical path is
   measured whole-core by `make synth-top`; nanosecond sign-off is out of scope for this behavioral-sim environment.

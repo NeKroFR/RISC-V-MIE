@@ -9,13 +9,28 @@ environment header itself is *not* vendored; see below). BSD-3-Clause license in
 
 ## What is vendored
 
-The set is exactly upstream's `isa/rv32ui/Makefrag` `rv32ui_sc_tests` (43 tests) plus
-`isa/rv32um/Makefrag` `rv32um_sc_tests` (8 tests), 51 total:
+101 tests. The base set is exactly upstream's `isa/rv32ui/Makefrag` `rv32ui_sc_tests` (43
+tests) plus `isa/rv32um/Makefrag` `rv32um_sc_tests` (8 tests):
 
 - `rv32ui`: `simple add addi and andi auipc beq bge bgeu blt bltu bne fence fence_i
   jal jalr lb lbu lh lhu lw ld_st lui ma_data or ori sb sh sw st_ld sll slli slt slti
   sltiu sltu sra srai srl srli sub xor xori`
 - `rv32um`: `div divu mul mulh mulhsu mulhu rem remu`
+
+One suite per optional extension, 50 tests. `run.sh` runs the suites of the extensions the
+core configuration has:
+
+- `rv32ua` (10): the nine `amo*_w` and `lrsc`
+- `rv32uc` (1): `rvc`
+- `rv32uzba` (3), `rv32uzbb` (18), `rv32uzbs` (8): all of them
+- `rv32uf` (10): all but `ldst`, which tests `flw`/`fsw`; Zfinx has neither
+
+Where upstream's rv32 file is a wrapper around an rv64 one, the rv64 body is what's copied
+(as for `rv32ui` below); otherwise the rv32 file is.
+
+The `rv32uf` tests are written for F, with FP registers. On Zfinx the shim
+(`../env/riscv_test.h`) maps the `f` registers they name to saved `x` registers, `flw` to
+`lw` and the `fmv` moves to `mv`. The test files themselves are unchanged.
 
 Upstream's `isa/rv32ui/*.S` are plain wrappers (`#include "../rv64ui/<name>.S"` with the
 RV64U macro redefined to RV32U), so the `rv32ui` bodies are copied from `isa/rv64ui/`
@@ -66,5 +81,5 @@ so the vendored `.S` files build unmodified, but targeting this core's actual me
 M-mode throughout instead of switching to U-mode. See `../env/riscv_test.h`'s header
 comment and `devdocs/phases/phase-V-verification.md` for the adaptation notes.
 
-The build uses `-march=rv32im_zicsr_zifencei` so the assembler accepts `fence.i` in
+The base build uses `-march=rv32im_zicsr_zifencei` (the optional suites add their extension) so the assembler accepts `fence.i` in
 `fence_i.S`; the core decodes FENCE/FENCE.I as a NOP.

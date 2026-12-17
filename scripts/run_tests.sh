@@ -92,7 +92,8 @@ fi
 
 if [ -z "$ONLY" ] || [ "$ONLY" = "riscv_tests" ]; then
     echo "== riscv-tests =="
-    rvt_out="$(WITH_M="$(cfg has m && echo 1 || echo 0)" sh "$ROOT/programs/riscv-tests/run.sh" 2>&1)"
+    exts=""; for x in m a c zba zbb zbs zfinx; do cfg has $x && exts="$exts $x"; done
+    rvt_out="$(EXTS="$exts" sh "$ROOT/programs/riscv-tests/run.sh" 2>&1)"
     rvt_rc=$?
     if [ "$rvt_rc" -eq 0 ]; then
         printf "  %-20s PASS\n" "riscv_tests"; pass=$((pass+1))

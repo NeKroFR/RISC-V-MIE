@@ -758,7 +758,7 @@ refused loads from having side effects (like eating a UART byte).
 
 | Command | Checks |
 |---------|--------|
-| `make test` | QARMA test vectors, 49 riscv-tests, the PMP/MUL-DIV C models, the FPU against the host's floating point, the decompressor against objdump, every program in `programs/` (with assertions on); on a build with C the programs are compiled compressed |
+| `make test` | QARMA test vectors, 99 upstream riscv-tests (I, M, A, C, Zba, Zbb, Zbs, and F's on Zfinx), the PMP/MUL-DIV C models, the FPU against the host's floating point, the decompressor against objdump, every program in `programs/` (with assertions on); on a build with C the programs are compiled compressed |
 | `make test CONFIG=<profile>` | the same on another configuration; programs it can't run are skipped |
 | `make test-configs` | `make test` on every profile in `configs/` |
 | `make config-sweep` | each feature off on its own (and all off): `config_test` checks what's in works and what's out traps |

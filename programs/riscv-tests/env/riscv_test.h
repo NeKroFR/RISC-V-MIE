@@ -12,6 +12,44 @@
 
 #define RVTEST_RV32U .macro init; .endm
 #define RVTEST_RV64U .macro init; .endm
+#define RVTEST_RV32UF .macro init; .endm
+#define RVTEST_RV64UF .macro init; .endm
+
+// The rv32uf tests on a Zfinx core: FP values live in x registers, so the f registers the tests
+// name become saved x registers, flw a lw and the fmv moves an mv.
+#ifdef __riscv_zfinx
+#define f0  s1
+#define f1  s2
+#define f2  s3
+#define f3  s4
+#define f10 s5
+#define f11 s6
+#define f12 s7
+#define f13 s8
+#define fa0 s5
+#define fa1 s6
+#define fa2 s7
+.macro flw rd, addr, tmp        /* also the flw rd, symbol, tmp form */
+    .ifb \tmp
+        lw \rd, \addr
+    .else
+        la \tmp, \addr
+        lw \rd, 0(\tmp)
+    .endif
+.endm
+.macro fmv.x.s rd, rs
+        mv \rd, \rs
+.endm
+.macro fmv.s.x rd, rs
+        mv \rd, \rs
+.endm
+.macro fmv.x.w rd, rs
+        mv \rd, \rs
+.endm
+.macro fmv.w.x rd, rs
+        mv \rd, \rs
+.endm
+#endif
 
 #define RVTEST_CODE_BEGIN                    \
         .section .text.init;                 \

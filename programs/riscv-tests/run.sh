@@ -9,20 +9,27 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SIM="$ROOT/sim/verilator"
 TIMEOUT="${TEST_TIMEOUT:-10}"
-# Core configuration, from scripts/run_tests.sh: the model's parameters and obj_dir, and
-# whether it has M (without it the rv32um tests are not run).
+# Core configuration, from scripts/run_tests.sh: the model's parameters and obj_dir, and the
+# extensions it has (the suites of the others are not run).
 VPARAMS="${VPARAMS:-}"
 OBJ_DIR="${OBJ_DIR:-obj_dir}"
-WITH_M="${WITH_M:-1}"
+EXTS="${EXTS-m a c zba zbb zbs zfinx}"
+has() { case " $EXTS " in *" $1 "*) return 0;; esac; return 1; }
+suite() { sed -n "s/^$1 := //p" "$HERE/tests.mk"; }
 
-ALL_TESTS="$(sed -n 's/^TESTS := //p' "$HERE/tests.mk")"
-EXCLUDED="$(sed -n 's/^EXCLUDED := //p' "$HERE/tests.mk")"
-M_TESTS="$(sed -n 's/^M_TESTS := //p' "$HERE/tests.mk")"
+ALL_TESTS="$(suite TESTS)"
+EXCLUDED="$(suite EXCLUDED)"
+M_TESTS="$(suite M_TESTS)"
+not_run=""
+has m || not_run="m"
+for x in a:A c:C zba:ZBA zbb:ZBB zbs:ZBS zfinx:ZFINX; do
+    if has "${x%%:*}"; then ALL_TESTS="$ALL_TESTS $(suite "${x##*:}_TESTS")"; else not_run="$not_run ${x%%:*}"; fi
+done
 TESTS=""
 for t in $ALL_TESTS; do
     skip=0
     for e in $EXCLUDED; do [ "$t" = "$e" ] && skip=1; done
-    if [ "$WITH_M" = 0 ]; then for e in $M_TESTS; do [ "$t" = "$e" ] && skip=1; done; fi
+    if ! has m; then for e in $M_TESTS; do [ "$t" = "$e" ] && skip=1; done; fi
     [ "$skip" -eq 0 ] && TESTS="$TESTS $t"
 done
 
@@ -51,5 +58,5 @@ done
 echo "== $pass passed, $fail failed (of $(echo $TESTS | wc -w) riscv-tests) =="
 [ -n "$failed_list" ] && echo "   failing:$failed_list"
 [ -n "$EXCLUDED" ] && echo "   excluded:$EXCLUDED"
-[ "$WITH_M" = 0 ] && echo "   not run (no M):$M_TESTS"
+[ -n "$not_run" ] && echo "   suites not run (extension absent): $not_run"
 [ "$fail" -eq 0 ]
