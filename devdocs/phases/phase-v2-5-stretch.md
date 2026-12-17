@@ -119,7 +119,7 @@ and a PMP fault; U-mode access to the trigger CSRs is illegal. `config_test`: th
 both ways. SVAs: nothing fires while G = 1; a fired trigger traps with cause 3; tcontrol is
 untouched by a guarded exception.
 
-**As built.** As specified. Off build vs e11713f EQUIVALENT (3428/3428). sdtrig_test 80
+**As built.** As specified. Off build vs e11713f EQUIVALENT (3428/3428). sdtrig_test 84
 checks, including LR/SC/AMO triggers, a tagged pointer with MTE on, and a NAPOT range of half the
 address space (bit 31 is always compared); 25 RTL mutants, all caught. The load/store breakpoint
 merges in the late cause path (with KTRR), not the early tier: the first version put it in the
@@ -158,8 +158,8 @@ stays 0 (Zfinx doesn't set it). GCC builds it as `-march=..._zfinx` (GCC 13 here
   cycle latches the operands (and rs3), the result returns on the valid cycle, latency fixed
   per opcode class, never operand-dependent (no early-out on zero, infinity, NaN or
   subnormal). One fused multiply-add datapath serves `fadd`/`fsub`/`fmul`/`fmadd` and
-  friends (b = 1.0 for add, c = -0 for multiply); a 2-bit-per-cycle digit recurrence serves
-  `fdiv`/`fsqrt`; the rest (sign injection, min/max, compares, class, conversions) is a short
+  friends (b = 1.0 for add, c = -0 for multiply); a radix-4 recurrence, two digits per cycle,
+  serves `fdiv`/`fsqrt`; the rest (sign injection, min/max, compares, class, conversions) is a short
   path. Each stage's depth stays under the core's critical path; the short path
   runs on the result cycle, from the latched operands. A fetch-faulted instruction or an execute breakpoint starts
   nothing (as for the other units). No result cache.
@@ -179,14 +179,15 @@ patterns, `frm`/`fflags`/`fcsr` behaviour, dynamic rounding, illegal rm, U-mode 
 GXF bank (guarded flags invisible to the kernel, kernel `frm` not seen by guarded code).
 `config_test`: the CSRs and an OP-FP instruction both ways.
 
-**As built.** As specified. Latency in cycles: short operations 2, float to integer 4, integer to
-float 5, add/multiply/fused 7, divide and square root 19. Off build vs the Sdtrig commit EQUIVALENT
-(3633/3633). `fpu_ref`: 45,100,224 operations against the host, 0 errors (make test runs fewer);
-25 FPU mutants and 19 decode/CSR mutants, all caught. zfinx_test 79 checks, including a timer
+**As built.** As specified. Latency in cycles: short operations 2, float to integer 2, integer to
+float 3, add/multiply/fused 5, divide and square root 9 (first version: 2, 4, 5, 7, 19; see the
+perf pass in `devdocs/perf/REPORT.md`). Off build vs the Sdtrig commit EQUIVALENT
+(3633/3633). `fpu_ref`: 89,100,224 operations against the host, 0 errors (make test runs fewer);
+30 FPU mutants and 19 decode/CSR mutants, all caught. zfinx_test 89 checks, including a timer
 interrupt landing on a divide. Depth unchanged (full 53/52, max 55/54): the first version was 4 levels
 deeper on ks-fast, because the FP opcodes were arms of the main decode case and the short operations
-ran in the start cycle, after the register read. Cells full 132,089 (+15.5% on the baseline,
-Sdtrig included), max 148,793 (+13.4%); the FPU alone is about 16,000.
+ran in the start cycle, after the register read. Cells full 134,212, max 150,649; the FPU alone is
+about 17,600.
 
 ## Later
 

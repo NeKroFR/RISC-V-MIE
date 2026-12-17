@@ -45,8 +45,9 @@ void check(const char *name, uint32_t got, uint32_t expected) {
 #define NEG   0x80000000u
 
 extern void u_fp_fn(void), g_fp_stub(void), irq_fdiv_tgt(void);
+extern void g_ill(void), g_ill_op(void), g_ill_th(void), g_mret(void), g_dbl(void), g_dbl_th(void);
 extern uint32_t irq_fdiv(uint32_t a, uint32_t b, uint32_t delay);
-extern volatile uint32_t u_out[3], g_out[4];
+extern volatile uint32_t u_out[3], g_out[4], g_flt[4];
 
 static uint32_t bits(float f) { union { float f; uint32_t u; } x; x.f = f; return x.u; }
 
@@ -61,6 +62,13 @@ static void drop_to_umode(void (*fn)(void)) {
 }
 static void do_genter(void) {
     __asm__ volatile(".insn r 0x5B, 0, 0, x0, x0, x0\n"
+        ::: "ra", "t0", "t1", "t2", "t3", "t4", "t5", "t6",
+            "a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7", "memory");
+}
+// genter whose stub may come back through the trap handler or its own mret (to 1:).
+static void __attribute__((noinline)) do_genter_ret(void) {
+    __asm__ volatile("la t0, 1f\n lui t1, 0x80000\n sw t0, 0x104(t1)\n"
+        ".option push\n .option norvc\n .insn r 0x5B, 0, 0, x0, x0, x0\n 1: nop\n nop\n .option pop\n"
         ::: "ra", "t0", "t1", "t2", "t3", "t4", "t5", "t6",
             "a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7", "memory");
 }
@@ -204,15 +212,33 @@ int main(void) {
     check("kernel fcsr unchanged", CSRR(0x003), (1 << 5) | 0x10);
     do_genter();
     check("cleared again at the next genter", g_out[0], 0);
+    TRAPS = 0;                             // a guarded FP fault: handler, gret, retry
+    CSRW(0x7D1, (uint32_t)g_ill);
+    CSRW(0x7D4, (uint32_t)g_ill_th);
+    do_genter_ret();
+    check("guarded illegal frm: gxf_epc", g_flt[1], (uint32_t)g_ill_op);
+    check("guarded illegal frm: gxf_cause", g_flt[2], 2);
+    check("its handler sees the guarded fcsr", g_flt[3], (5 << 5) | 0x08);
+    check("fcsr after gret and the retry", g_flt[0], (1 << 5) | 0x08);
+    check("the kernel saw no trap", TRAPS, 0);
+    check("kernel fcsr unchanged", CSRR(0x003), (1 << 5) | 0x10);
+    CSRW(0x7D1, (uint32_t)g_mret);         // out of G by mret, flags live
+    do_genter_ret();
+    check("after a guarded mret: kernel fcsr", CSRR(0x003), (1 << 5) | 0x10);
+    CSRW(0x7D1, (uint32_t)g_dbl);          // out of G by a double fault, flags live
+    CSRW(0x7D4, (uint32_t)g_dbl_th);
+    do_genter_ret();
+    check("guarded double fault: cause 27", TRAPS == 1 && TRAP_MCAUSE == 27, 1);
+    check("after it: kernel fcsr", CSRR(0x003), (1 << 5) | 0x10);
     CSRW(0x003, 0);
 
     print("[7] latency doesn't depend on the operands\n");
     uint32_t d = div_cycles(ONE, THREE), m = fma_cycles(ONE, THREE, TWO);
-    check("fdiv: 19 cycles", d, 1 + 19);
+    check("fdiv: 9 cycles", d, 1 + 9);
     check("fdiv by zero", div_cycles(ONE, 0), d);
     check("fdiv NaN", div_cycles(QNAN, SNAN), d);
     check("fdiv subnormals", div_cycles(1, 0x007FFFFF), d);
-    check("fmadd: 7 cycles", m, 1 + 7);
+    check("fmadd: 5 cycles", m, 1 + 5);
     check("fmadd zeros", fma_cycles(0, 0, 0), m);
     check("fmadd cancellation", fma_cycles(ONE, ONE, NEG | ONE), m);
 
@@ -225,7 +251,7 @@ int main(void) {
         IRQS = 0;
         MTIMECMP_LO = MTIME_LO + 30 + k;
         CSRW(mie, 0x80);
-        uint32_t q = irq_fdiv(ONE, THREE, 4);
+        uint32_t q = irq_fdiv(ONE, THREE, 16);
         if (q != 0x3EAAAAAB || CSRR(0x001) != 1) wrong++;
         while (IRQS == 0) ;
         seen += IRQS;

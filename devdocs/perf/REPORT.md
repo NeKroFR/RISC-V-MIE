@@ -1,4 +1,4 @@
-# Performance report (2026-12-08 / 09)
+# Performance report (2026-12-08 / 09; FPU pass 2026-12-17)
 
 Baseline: `devdocs/perf/BASELINE.md` (commit `01f8d93`). Goal: faster without weakening any
 MIE primitive. Every change below kept `make test` green (now 22 programs + QARMA KAT + the
@@ -133,6 +133,34 @@ whole pass from `01f8d93` to `daada16`:
   - `make equiv-selftest`: 10 known-bad mutants (each black box's outputs, fault priority,
     locks, a GXF wall) must be rejected by `make equiv`, so the soundness bug can't come back
     silently.
+
+## FPU pass (2026-12-17)
+
+`fpu_unit.sv` (Zfinx) rewritten for latency; the core's path didn't move.
+
+| op | first version | now |
+|---|---:|---:|
+| FADD / FSUB / FMUL / fused forms | 7 | **5** |
+| FDIV / FSQRT | 19 | **9** |
+| FCVT.W[U].S | 4 | **2** |
+| FCVT.S.W[U] | 5 | **3** |
+| sign injection, min/max, compares, class | 2 | 2 |
+
+Depth: full 53/52, max 55/54, both unchanged. Cells: full 132,089 to 134,212 (+1.6%), max 148,793
+to 150,649 (+1.2%). Latency still depends only on the opcode.
+
+- The start cycle does work instead of only latching: exponent arithmetic (carry-save), the
+  integer's magnitude, the float-to-integer shift, the divide/root operand normalisation. The
+  operands are isolated by an early `sel` from the opcode bits, so this stays off the critical path.
+- The addend is aligned beside the product tree, then product and addend meet in one 3-input add.
+- Divide and square root: two radix-4 digits a cycle (was one 2-bit digit), and the last cycle
+  shifts the quotient into its final (possibly subnormal) place.
+- The result is combinational on the valid cycle: no result register to fill first.
+
+Checked by: 89,100,224 operations against the host's floating point and 13,251,649 against a
+separate integer-only reference (independent review), 0 errors in result, flags or latency; 30
+deliberate bugs in the unit and 19 in its decode and CSRs, all caught; upstream's `rv32uf` tests; the
+Zfinx-off build proven equal to the commit before Zfinx (3633/3633).
 
 ## Rejected / not done
 

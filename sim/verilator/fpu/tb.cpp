@@ -171,10 +171,9 @@ static Ref ref(int op, uint32_t a, uint32_t b, uint32_t c, int rm) {
 }
 
 static int latency(int op) {
-    if (op <= NMADD) return 7;
-    if (op <= SQRT) return 19;
-    if (op == F2I || op == F2U) return 4;
-    if (op == I2F || op == U2F) return 5;
+    if (op <= NMADD) return 5;
+    if (op <= SQRT) return 9;
+    if (op == I2F || op == U2F) return 3;
     return 2;
 }
 
@@ -189,13 +188,13 @@ static void fail(const char* what, int op, int rm, uint32_t a, uint32_t b, uint3
 // One op, from an idle cycle; junk on the inputs while busy (it must be ignored).
 static void run(int op, int rm, uint32_t a, uint32_t b, uint32_t c) {
     Ref e = ref(op, a, b, c, rm);
-    m->start = 1; m->kill = 0; m->op = op; m->rm = rm; m->a = a; m->b = b; m->c = c;
+    m->start = m->sel = 1; m->kill = 0; m->op = op; m->rm = rm; m->a = a; m->b = b; m->c = c;
     m->clk = 0; m->eval();
     if (m->busy || m->valid) fail("busy at start", op, rm, a, b, c, e);
     tick();
     int lat = latency(op);
     for (int k = 2; k <= lat; k++) {
-        m->start = k & 1; m->op = (op + k) % NOPS; m->rm = k % 5; m->a = ~a; m->b = a ^ 0x5A5A5A5A; m->c = ~c;
+        m->start = k & 1; m->sel = (k >> 1) & 1; m->op = (op + k) % NOPS; m->rm = k % 5; m->a = ~a; m->b = a ^ 0x5A5A5A5A; m->c = ~c;
         m->clk = 0; m->eval();
         if (!m->busy || m->valid != (k == lat)) fail("latency", op, rm, a, b, c, e);
         if (k == lat) {
@@ -231,13 +230,25 @@ int main(int argc, char** argv) {
     Verilated::commandArgs(argc, argv);
     m = new Vfpu_unit;
     uint64_t n = argc > 1 ? strtoull(argv[1], 0, 0) : 100000;
-    m->clk = 0; m->reset = 1; m->start = 0; m->kill = 0;
+    m->clk = 0; m->reset = 1; m->start = 0; m->sel = 0; m->kill = 0;
     tick(); tick(); m->reset = 0;
 
-    // A killed start runs nothing.
-    m->start = 1; m->kill = 1; m->op = MADD; m->a = m->b = m->c = 0x3F800000; tick();
-    m->start = 0; m->kill = 0; m->clk = 0; m->eval();
-    if (m->busy) { printf("FAIL a killed start ran\n"); nerr++; }
+    // A killed start runs nothing; a reset in any cycle of an operation leaves nothing behind.
+    for (int op = 0; op < NOPS; op++)
+        for (int after = 0; after < 10; after++) {
+            m->start = m->sel = 1; m->kill = after == 0; m->op = op; m->rm = 0;
+            m->a = m->b = m->c = 0x40400000; tick();
+            m->start = m->sel = 0; m->kill = 0; m->clk = 0; m->eval();
+            if (after == 0) {
+                if (m->busy || m->valid) { printf("FAIL %s: a killed start ran\n", NAME[op]); nerr++; }
+            } else {
+                for (int i = 1; i < after; i++) tick();
+                m->reset = 1; tick(); m->reset = 0; m->clk = 0; m->eval();
+                if (m->busy || m->valid) { printf("FAIL %s: alive after a reset\n", NAME[op]); nerr++; }
+            }
+            run(DIV, 0, 0x3F800000, 0x40400000, 0);
+            run(MADD, 0, 0x3FC00001, 0x40400003, 0x3E800005);
+        }
 
     // Edge values: all pairs, and all triples of a smaller set, in every mode.
     std::vector<uint32_t> E = {0, 1, 2, 3, 0x3FFFFF, 0x400000, 0x7FFFFE, 0x7FFFFF, 0x800000, 0x800001, 0xFFFFFF, 0x1000000,
@@ -257,6 +268,20 @@ int main(int argc, char** argv) {
         }
     for (int op = MADD; op <= NMADD; op++)
         for (uint32_t a : T) for (uint32_t b : T) for (uint32_t c : T) modes(op, a, b, c);
+    // Sweeps: every distance between product and addend, results across the subnormal boundary,
+    // square roots over the whole significand range at both exponent parities.
+    auto sig = [] { uint32_t r = rng(); return (r & 0x807FFFFF) | ((r >> 23 & 7) ? 0 : 0x7FFFFF); };
+    for (int d = -60; d <= 110; d++)
+        for (int i = 0; i < 40; i++)
+            for (int op = MADD; op <= NMADD; op++)
+                modes(op, sig() | 127u << 23, sig() | 127u << 23, sig() | (uint32_t)(127 + d) << 23);
+    for (int e = -30; e <= 4; e++)
+        for (int i = 0; i < 400; i++) {
+            modes(MUL, sig() | 50u << 23, sig() | (uint32_t)(77 + e) << 23, 0);
+            modes(DIV, sig() | 40u << 23, sig() | (uint32_t)(167 - e) << 23, 0);
+        }
+    for (uint32_t s = 0; s < 0x1000000; s += 1021) modes(SQRT, 0x3F800000u + s, 0, 0);
+    for (uint32_t s = 1; s < 0x800000; s += 4093) modes(SQRT, s, 0, 0);
     printf("edge ops: %llu errs=%llu\n", (unsigned long long)nops, (unsigned long long)nerr);
 
     // Random, plus cases aimed at cancellation, ties and the subnormal boundary.

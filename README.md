@@ -69,11 +69,11 @@ gates and flops, the MTE tag RAM counted as flops; relative numbers, not a real 
 
 | Profile | Contents | Cells | Logic levels |
 | ------- | -------- | ----: | -----------: |
-| `full` | everything | 132,089 | 53 |
-| `max` | everything, 16 PMP entries | 148,793 | 55 |
-| `mcu` | RV32IM + Zifencei + Zicntr + interrupts, 4 PMP entries, KTRR | 43,069 | 39 |
-| `rv32im` | RV32IM | 36,796 | 37 |
-| `minimal` | RV32I + Zicsr, M/U modes | 15,846 | 36 |
+| `full` | everything | 134,212 | 53 |
+| `max` | everything, 16 PMP entries | 150,649 | 55 |
+| `mcu` | RV32IM + Zifencei + Zicntr + interrupts, 4 PMP entries, KTRR | 42,690 | 39 |
+| `rv32im` | RV32IM | 36,896 | 37 |
+| `minimal` | RV32I + Zicsr, M/U modes | 15,726 | 36 |
 
 C costs 13 levels: in a single-cycle core the decompressor sits in front of decode, so the
 whole datapath waits for it. `full` without C is 40.

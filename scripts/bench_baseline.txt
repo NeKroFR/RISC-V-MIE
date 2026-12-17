@@ -4,7 +4,7 @@ aprr_test 5796
 bitmanip_test 374174
 combined_fault 1676
 compressed_test 17050
-config_test 24294
+config_test 24290
 counter_test 12486
 emte_test 3437
 emte_uaf 3063
@@ -32,5 +32,5 @@ sprr_test 4205
 stall_trap_test 2028
 stg_perm_test 1605
 uart_rx_test 8506
-zfinx_test 20972
+zfinx_test 22387
 zkr_test 12254

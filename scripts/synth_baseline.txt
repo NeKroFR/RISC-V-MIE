@@ -1,7 +1,7 @@
 # make synth-check baseline: profile, depth ks-fast, depth ks-bal, cells (ks-fast).
 # Rewritten by `make synth-check UPDATE=1`, with the user's go-ahead.
-full 53 52 132089
-max 55 54 148793
-mcu 39 38 43069
-minimal 36 35 15846
-rv32im 37 35 36796
+full 53 52 134212
+max 55 54 150649
+mcu 39 38 42690
+minimal 36 35 15726
+rv32im 37 35 36896

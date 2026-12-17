@@ -707,8 +707,8 @@ side channel.
   there, so that digit is just the top 4 bits of the dividend over a divisor below 16, a
   256-entry table.
 - **Floating point:** one fused multiply-add path for add, subtract, multiply and the fused
-  forms (7 cycles); a 2-bit-per-cycle recurrence for divide and square root (19); conversions
-  to integer 4, from integer 5; sign injection, min/max, compares and class 2. Zeros,
+  forms (5 cycles); a radix-4 recurrence, two digits per cycle, for divide and square root (9);
+  conversions from integer 3, to integer 2; sign injection, min/max, compares and class 2. Zeros,
   infinities, NaNs and subnormals take as long as anything else.
 
 ## Critical path

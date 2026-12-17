@@ -717,6 +717,7 @@ module riscv_cpu
             .clk(clk),
             .reset(reset),
             .start(is_fp & ~fpu_busy),
+            .sel(insn[6:5] == 2'b10),   // the FP major opcodes: early, for operand isolation
             .kill(f_front),
             .op(fp_op),
             .rm((insn[14:12] == 3'd7) ? frm : insn[14:12]),
