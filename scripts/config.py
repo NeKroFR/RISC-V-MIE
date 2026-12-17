@@ -12,12 +12,15 @@
 #   config.py <name> missing <file>   print the `requires` tokens the build lacks (none: empty)
 #   config.py list              the profiles
 #
+# CONFIG_DIR=<dir> reads the .cfg files from another directory (make config-pairs).
+#
 # Feature tokens (for programs/<name>/requires): m pac ktrr mte emte aprr sprr gxf zifencei
 # zicntr irq a zba zbb zbs c zkr sdtrig zfinx, and pmpN (at least N PMP entries).
 import os
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+CFGS = os.environ.get("CONFIG_DIR") or os.path.join(ROOT, "configs")
 DEFAULTS = {"ENABLE_M": 1, "ENABLE_PAC": 1, "ENABLE_KTRR": 1, "PMP_ENTRIES": 4,
             "ENABLE_MTE": 1, "ENABLE_EMTE": 1, "ENABLE_APRR": 1, "ENABLE_SPRR": 1,
             "ENABLE_GXF": 1, "ENABLE_ZIFENCEI": 1, "ENABLE_ZICNTR": 1, "ENABLE_IRQ": 1,
@@ -26,7 +29,7 @@ DEFAULTS = {"ENABLE_M": 1, "ENABLE_PAC": 1, "ENABLE_KTRR": 1, "PMP_ENTRIES": 4,
 
 
 def load(name):
-    path = os.path.join(ROOT, "configs", f"{name}.cfg")
+    path = os.path.join(CFGS, f"{name}.cfg")
     if not os.path.exists(path):
         sys.exit(f"config: no such profile '{name}' (configs/*.cfg: {' '.join(profiles())})")
     params = dict(DEFAULTS)
@@ -53,7 +56,7 @@ def load(name):
 
 
 def profiles():
-    return sorted(f[:-4] for f in os.listdir(os.path.join(ROOT, "configs")) if f.endswith(".cfg"))
+    return sorted(f[:-4] for f in os.listdir(CFGS) if f.endswith(".cfg"))
 
 
 def features(p):

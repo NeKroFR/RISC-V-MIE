@@ -22,6 +22,9 @@
 #ifndef CFG_MTE
 #define CFG_MTE 1
 #endif
+#ifndef CFG_EMTE
+#define CFG_EMTE 1
+#endif
 #ifndef CFG_GXF
 #define CFG_GXF 1
 #endif
@@ -298,6 +301,8 @@ int main(void) {
     print("[MTE]\n");
     {
         // Granule of `word` tagged 5; an AMO through a tag-6 pointer faults 25 (sync mode).
+        // Without EMTE there is no sync mode: the access lands and mte_status records it.
+        uint32_t st;
         uint32_t base = (uint32_t)&word;
         word = 0x70;
         __asm__ volatile("csrw 0x7CB, %0" :: "r"(0x1u | 0x2u | 0x8u));      // EN | SYNC | STG_EN
@@ -306,14 +311,20 @@ int main(void) {
         uint32_t r = AMO(0x00, (volatile uint32_t *)(base | (5u << 24)), 1);
         check("  amo, matching tag: fine", TRAP_MCAUSE, NO_TRAP);
         check("  amo, matching tag: rd", r, 0x70);
+        __asm__ volatile("csrrc %0, 0x7CD, %1" : "=r"(st) : "r"(3u));
+        check("  amo, matching tag: mte_status", st & 1u, 0);
         TRAP_MCAUSE = NO_TRAP;
         (void)AMO(0x00, (volatile uint32_t *)(base | (6u << 24)), 1);
-        check("  amo, other tag: 25", TRAP_MCAUSE, 25);
+        check("  amo, other tag: 25 (async: no trap)", TRAP_MCAUSE, CFG_EMTE ? 25 : NO_TRAP);
+        __asm__ volatile("csrrc %0, 0x7CD, %1" : "=r"(st) : "r"(3u));
+        check("  amo, other tag: mte_status (async: a store)", st & 3u, CFG_EMTE ? 0 : 3);
         TRAP_MCAUSE = NO_TRAP;
         (void)LR((volatile uint32_t *)(base | (6u << 24)));
-        check("  lr, other tag: 25", TRAP_MCAUSE, 25);
+        check("  lr, other tag: 25 (async: no trap)", TRAP_MCAUSE, CFG_EMTE ? 25 : NO_TRAP);
+        __asm__ volatile("csrrc %0, 0x7CD, %1" : "=r"(st) : "r"(3u));
+        check("  lr, other tag: mte_status (async: a load)", st & 3u, CFG_EMTE ? 0 : 1);
         __asm__ volatile("csrw 0x7CB, zero");
-        check("  word: only the matching amo landed", word, 0x71);
+        check("  word: the other-tag amo landed only in async mode", word, CFG_EMTE ? 0x71 : 0x72);
     }
 #endif
 

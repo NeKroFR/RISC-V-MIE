@@ -8,6 +8,7 @@ help:
 	@echo "  test          Build+run every programs/* under Verilator; pass/fail as a real exit code"
 	@echo "  test-configs  'make test' on every profile in configs/ (one model build each)"
 	@echo "  config-sweep  Build the core with each feature off (and all off), run config_test on each"
+	@echo "  config-pairs  make test on ~20 builds that contain every pair of settings (long)"
 	@echo "  bench         Cycle-count regression check vs scripts/bench_baseline.txt"
 	@echo "  bench-regen   Rewrite the bench baseline from the current cycle counts"
 	@echo "  synth         Per-module logic depth via yosys 'ltp' (needs 'pip install yowasp-yosys')"
@@ -50,6 +51,15 @@ test-configs:
 # ones trap illegal. C=<name ...> restricts it (names in scripts/config_sweep.sh).
 config-sweep:
 	@bash scripts/config_sweep.sh $(C)
+
+# make test on a set of mixed configurations in which every valid pair of settings occurs.
+# C="pw03 pw17" runs only those.
+config-pairs:
+	@python3 scripts/config_pairs.py .config_pairs
+	@export CONFIG_DIR="$(CURDIR)/.config_pairs"; rc=0; bad=""; \
+	for c in $(or $(C),$$(python3 scripts/config.py list)); do \
+	    CONFIG=$$c bash scripts/run_tests.sh || { rc=1; bad="$$bad $$c"; }; done; \
+	if [ $$rc = 0 ]; then echo "== config pairs OK =="; else echo "== config pairs FAILED:$$bad =="; fi; exit $$rc
 
 bench:
 	@bash scripts/bench.sh $(T)
@@ -102,4 +112,4 @@ clean:
 	rm -rf .synth_work .synth_top
 	cd sim/verilator && make clean
 
-.PHONY: all help build-program sim test test-configs config-sweep bench bench-regen synth synth-top synth-check equiv-configs opbench profile equiv equiv-selftest diagrams clean
+.PHONY: all help build-program sim test test-configs config-sweep config-pairs bench bench-regen synth synth-top synth-check equiv-configs opbench profile equiv equiv-selftest diagrams clean

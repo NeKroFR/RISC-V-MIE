@@ -765,6 +765,7 @@ refused loads from having side effects (like eating a UART byte).
 | `make test CONFIG=<profile>` | the same on another configuration; programs it can't run are skipped |
 | `make test-configs` | `make test` on every profile in `configs/` |
 | `make config-sweep` | each feature off on its own (and all off): `config_test` checks what's in works and what's out traps |
+| `make config-pairs` | `make test` on 21 mixed configurations that together contain every valid pair of settings (7 PMP sizes); long |
 | `make bench` | cycle counts against `scripts/bench_baseline.txt` |
 | `make equiv` | formal proof that a refactor didn't change behaviour (`CONFIG=` for another build) |
 | `make equiv-configs` | `make equiv` on every profile |

@@ -11,8 +11,10 @@ programs/riscv-tests/build/
 *.elf
 *.o
 programs/*/cfg.stamp
+.config_pairs/
 .synth_work/
 .synth_top/
 .synth_eq/
 .equiv-fail.log
 .synth_eqst/
+__pycache__/
