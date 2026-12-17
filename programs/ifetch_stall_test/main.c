@@ -24,7 +24,7 @@ void check(const char *name, uint32_t got, uint32_t expected) {
 }
 
 extern uint32_t measure(uint32_t alias);
-extern void t_nop(void), t_mul(void), t_div(void), t_pac(void), t_wfi(void);
+extern void t_nop(void), t_mul(void), t_div(void), t_pac(void), t_wfi(void), t_irg(void);
 
 static uint32_t alias_of(void (*f)(void)) { return 0x80000000u | (uint32_t)f; }
 
@@ -101,6 +101,20 @@ int main(void) {
     check("MUL right after a faulted MUL word", do_mul(0xFFFFFFFFu, 3), 0xFFFFFFFDu);
     probe(t_div, &c_div);
     check("DIVU right after a faulted DIV word", do_divu(0xFFFFFFFFu, 16), 0x0FFFFFFFu);
+
+#if CFG_MTE
+    // A denied IRG word must not step the tag generator, or the next tag tells what it was.
+    uint32_t c_irg, tag_nop, tag_irg;
+    __asm__ volatile("csrw 0x7CC, %0" :: "r"(1));
+    probe(t_nop, &c_nop);
+    __asm__ volatile(".insn r 0x2B, 0, 0, %0, x0, x0" : "=r"(tag_nop));
+    __asm__ volatile("csrw 0x7CC, %0" :: "r"(1));
+    uint32_t d_irg = probe(t_irg, &c_irg);
+    __asm__ volatile(".insn r 0x2B, 0, 0, %0, x0, x0" : "=r"(tag_irg));
+    check("irg word: fetch fault", c_irg, 1);
+    check("irg word traps as fast as a nop", d_irg, d_nop);
+    check("next tag: same as after a faulted nop", tag_irg, tag_nop);
+#endif
 
     print("\n"); print_hex(pass_count); print(" passed, "); print_hex(fail_count); print(" failed\n");
     return fail_count;

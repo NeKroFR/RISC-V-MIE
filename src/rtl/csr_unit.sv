@@ -99,7 +99,7 @@ module csr_unit
 
     // MTE (Phase 1)
     output logic [31:0] mte_ctrl_out,
-    output logic [31:0] mte_seed_out,
+    output logic [31:0] mte_seed_new,    // the value being written (the register lags a cycle)
     output logic         mte_seed_we,     // pulses when software writes mte_seed
     input  logic         tag_async_set,   // from mte_unit: latch a new async fault
     input  logic         tag_is_store,
@@ -207,7 +207,7 @@ module csr_unit
     // mte_ctrl is WARL to the bits the build has: none without MTE, no SYNC/STRICT without EMTE.
     localparam [31:0] MTE_CTRL_MASK = !ENABLE_MTE ? 32'b0 : (ENABLE_EMTE ? 32'hFFFF_FFFF : ~32'h6);
     assign mte_ctrl_out   = mte_ctrl & MTE_CTRL_MASK;
-    assign mte_seed_out   = mte_seed;
+    assign mte_seed_new   = ENABLE_MTE ? csr_new_val : 32'b0;
     // mte_seed_we pulses with the mte_seed write (see en_mte_seed below for the exc_valid-last form).
 
     localparam [31:0] MTVEC_RESET = 32'h00000100;

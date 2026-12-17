@@ -124,7 +124,7 @@ module riscv_cpu
     // MTE
     logic        is_irg, is_stg, is_ldg;
     logic [31:0] mte_ctrl;
-    logic [31:0] mte_seed_reg;
+    logic [31:0] mte_seed_new;
     logic        mte_seed_we;
     logic        tag_async_set, tag_sync_fault, tag_is_store;
     logic [3:0]  mem_tag, rand_tag;
@@ -396,7 +396,7 @@ module riscv_cpu
         .sync(mte_ctrl[1]),
         .strict(mte_ctrl[2]),
         .stg_en(mte_ctrl[3]),
-        .seed(mte_seed_reg),
+        .seed(mte_seed_new),
         .seed_we(mte_seed_we),
         .data_addr_eff(data_addr_eff),
         .ptr_tag(agu_addr[27:24]),
@@ -657,7 +657,7 @@ module riscv_cpu
         .gxf_gt_out(gxf_gt),
         .gxf_protect_out(gxf_protect),
         .mte_ctrl_out(mte_ctrl),
-        .mte_seed_out(mte_seed_reg),
+        .mte_seed_new(mte_seed_new),
         .mte_seed_we(mte_seed_we),
         .tag_async_set(tag_async_set),
         .tag_is_store(tag_is_store),

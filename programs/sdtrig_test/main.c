@@ -312,6 +312,30 @@ int main(void) {
     check("mtval = the stripped address", BP_MTVAL, (uint32_t)&d_word3);
     check("then the load ran", r, 12);
     clear_trigs();
+
+    print("[14] an execute breakpoint comes before any effect\n");
+    uint32_t tag;
+    reset_log();
+    CSRW(0x7A0, 0);
+    __asm__ volatile("csrw 0x7CC, %2\n"     // tag LFSR = 1: the first tag is 1
+                     "la   %0, 1f\n csrw 0x7A2, %0\n csrw 0x7A1, %1\n"
+                     "1: .insn r 0x2B, 0, 0, %0, x0, x0\n"    // IRG
+                     : "=&r"(tag) : "r"(TD1_TYPE6 | T_M | T_EXEC), "r"(1) : "memory");
+    check("IRG: one trap, cause 3", TRAPS == 1 && CAUSE_LOG[0] == 3, 1);
+    check("IRG: the trap didn't use up a tag", tag >> 24, 1);
+    clear_trigs();
+#if CFG_ZFINX
+    uint32_t fq;
+    reset_log();
+    CSRW(0x7A0, 0);
+    CSRW(0x003, 0);
+    __asm__ volatile("la   %0, 1f\n csrw 0x7A2, %0\n csrw 0x7A1, %1\n"
+                     "1: .insn r 0x53, 0, 0x0C, %0, %2, %3\n"  // fdiv.s, rne
+                     : "=&r"(fq) : "r"(TD1_TYPE6 | T_M | T_EXEC), "r"(0x3F800000), "r"(0x40400000) : "memory");
+    check("fdiv: one trap, cause 3", TRAPS == 1 && CAUSE_LOG[0] == 3, 1);
+    check("fdiv: then 1 / 3, inexact", fq == 0x3EAAAAAB && CSRR(0x003) == 1, 1);
+    clear_trigs();
+#endif
     CSRW(0x7A5, 0);
 
     print("\n"); print_hex(pass_count); print(" passed, "); print_hex(fail_count); print(" failed\n");

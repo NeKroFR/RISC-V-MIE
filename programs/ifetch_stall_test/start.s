@@ -7,6 +7,7 @@
 .global t_div
 .global t_pac
 .global t_wfi
+.global t_irg
 
 _start:
     li sp, 0x80010000
@@ -75,3 +76,5 @@ t_div: div  x0, x0, x0
 t_pac: .insn r 0x0B, 0, 0, x0, x0, x0   # PACIA x0, x0, x0
 .p2align 2
 t_wfi: wfi
+.p2align 2
+t_irg: .insn r 0x2B, 0, 0, x0, x0, x0   # IRG x0, x0: steps the tag LFSR if it executes

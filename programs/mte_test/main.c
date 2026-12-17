@@ -169,6 +169,14 @@ int main() {
     (void)*(volatile uint32_t *)bad_ptr;
     check("no flag while disabled", mte_status_read(), 0);
 
+    print("[9] one mte_seed write seeds IRG with the value written\n");
+    __asm__ volatile("csrw 0x7CC, %0" :: "r"(6));
+    check("seed 6: first tag", (do_irg(base) >> 24) & 0xF, 6);
+    __asm__ volatile("csrw 0x7CC, %0" :: "r"(0x12345679));
+    check("seed ..9: first tag", (do_irg(base) >> 24) & 0xF, 9);
+    __asm__ volatile("csrw 0x7CC, zero");          // would lock the LFSR up: all ones instead
+    check("seed 0: first tag", (do_irg(base) >> 24) & 0xF, 0xE);
+
     print("\n");
     print_hex(pass_count);
     print(" passed, ");

@@ -13,6 +13,9 @@
 #ifndef CFG_GXF
 #define CFG_GXF 1
 #endif
+#ifndef CFG_MTE
+#define CFG_MTE 1
+#endif
 
 #define UART_ADDR    (*(volatile uint32_t *)0x40000000)
 #define TRAP_MCAUSE  (*(volatile uint32_t *)0x80000100)   // synchronous traps (start.s)
@@ -281,6 +284,29 @@ int main(void) {
     check("genter ran after mret", G_FLAG_B, 1);
     mie_global_off();
     set_mie(0);
+#endif
+
+#if CFG_MTE
+    // --- An interrupted IRG runs once: the tag sequence is the same wherever the timer lands.
+    uint32_t tag_ref = 0, tag_bad = 0, on_irg = 0;
+    for (uint32_t k = 0; k < 17; k++) {            // round 0: no interrupt, the reference
+        uint32_t tag, lo, hi;
+        IRQ_N = 0;
+        MTIMECMP_HI = 0;
+        MTIMECMP_LO = MTIME_LO + 16 + k;
+        set_mie(k ? 0x80 : 0);
+        __asm__ volatile("csrw 0x7CC, %3\n la %1, 1f\n la %2, 2f\n csrsi mstatus, 8\n"
+                         "1: .rept 40\n .insn r 0x2B, 0, 0, %0, x0, x0\n .endr\n"
+                         "2: csrci mstatus, 8\n"
+                         : "=&r"(tag), "=&r"(lo), "=&r"(hi) : "r"(1) : "memory");
+        if (k == 0) tag_ref = tag;
+        else if (tag != tag_ref) tag_bad++;
+        if (IRQ_N == 1 && LOG_EPC[0] >= lo && LOG_EPC[0] < hi) on_irg++;
+    }
+    MTIMECMP_HI = 0xFFFFFFFFu;
+    set_mie(0);
+    check("IRG: every interrupt landed on one", on_irg, 16);
+    check("IRG: same tag sequence every time", tag_bad, 0);
 #endif
 
     print("\n");

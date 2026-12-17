@@ -437,7 +437,9 @@ on trap entry, now only so that handlers run untagged.)
 
 They use `rs1` alone as the address (no offset). `STG` needs `STG_EN` and PMP write
 permission on the granule, just like a store. A denied `STG` traps (7 or 26) and the tag is
-not changed. `IRG`'s random source is an LFSR seeded from `mte_seed`, so runs are repeatable.
+not changed. `IRG`'s random source is an LFSR that a write to `mte_seed` reseeds, so runs are
+repeatable. Only an `IRG` that retires steps it: not one that traps, is interrupted, or whose
+fetch was denied (the next tag would tell what the denied word was).
 
 The check for one access:
 
@@ -649,7 +651,8 @@ monitor, a debugger stub, a kernel watching U-mode). `tselect` picks the trigger
 
 `sdtrig_test` covers the CSRs and WARL, execute/load/store triggers in both modes, NAPOT,
 `tcontrol` across a trap, `mret` and a guarded exception, the priority over a fetch fault, a
-misaligned access and a PMP fault, LR/SC/AMO, a tagged pointer with MTE on, and G = 1.
+misaligned access and a PMP fault, LR/SC/AMO, a tagged pointer with MTE on, G = 1, and an
+execute breakpoint on `IRG` and on an FP divide.
 
 ### Floating point (Zfinx)
 

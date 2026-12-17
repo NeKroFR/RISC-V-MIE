@@ -84,12 +84,12 @@ equiv:
 	    ch="$$(python3 scripts/config.py $(CONFIG) chparam)" || exit 2; fi; \
 	    CHPARAM="$$ch" bash scripts/equiv.sh $(or $(REF),HEAD)
 
-# Self-test of the equivalence checker: known-bad mutants of REF (default HEAD) must be rejected.
 # make equiv on every profile: each build, not only the default one, must be unchanged.
 equiv-configs:
 	@rc=0; for c in $$(python3 scripts/config.py list); do echo "== profile $$c"; \
 	    $(MAKE) --no-print-directory equiv CONFIG=$$c REF=$(or $(REF),HEAD) || rc=1; done; exit $$rc
 
+# Self-test of the equivalence checker: known-bad mutants of REF (default HEAD) must be rejected.
 equiv-selftest:
 	@bash scripts/equiv_selftest.sh $(or $(REF),HEAD)
 

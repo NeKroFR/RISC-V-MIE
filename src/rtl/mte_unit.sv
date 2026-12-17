@@ -18,7 +18,7 @@ module mte_unit #(
     input  logic strict,   // mte_ctrl.STRICT: untagged ptr -> colored granule also faults (EMTE)
     input  logic stg_en,   // mte_ctrl.STG_EN
 
-    input  logic [31:0] seed,      // mte_seed CSR value
+    input  logic [31:0] seed,      // the value being written to mte_seed (valid with seed_we)
     input  logic         seed_we,   // pulses when software writes mte_seed
 
     input  logic [31:0] data_addr_eff,  // stripped effective data address
@@ -75,7 +75,8 @@ module mte_unit #(
     end
 
     // 32-bit maximal-length LFSR (taps 32,22,2,1), seeded from mte_seed for a
-    // reproducible-in-sim IRG. Advances one step per executed IRG.
+    // reproducible-in-sim IRG. Advances one step per retired IRG: one that traps (or whose
+    // fetch was denied, or that an interrupt preempts) leaves it alone.
     logic [31:0] lfsr;
     logic        lfsr_feedback;
     assign lfsr_feedback = lfsr[31] ^ lfsr[21] ^ lfsr[1] ^ lfsr[0];
@@ -85,7 +86,7 @@ module mte_unit #(
             lfsr <= 32'd1; // matches mte_seed's reset value so IRG is deterministic before any reseed
         else if (seed_we)
             lfsr <= (seed == 32'b0) ? 32'hFFFF_FFFF : seed;  // 0 would lock up this LFSR
-        else if (is_irg & ~stall)
+        else if (is_irg & ~stall & ~trap_taken)
             lfsr <= {lfsr[30:0], lfsr_feedback};
     end
 
