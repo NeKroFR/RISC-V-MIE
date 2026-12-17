@@ -19,7 +19,8 @@ module csr_unit
     parameter bit ENABLE_A      = 1'b1,
     parameter bit ENABLE_C      = 1'b1,
     parameter bit ENABLE_B      = 1'b1,   // Zba, Zbb and Zbs all built in (misa.B)
-    parameter bit ENABLE_ZKR    = 1'b1    // seed CSR, mseccfg.USEED
+    parameter bit ENABLE_ZKR    = 1'b1,   // seed CSR, mseccfg.USEED
+    parameter bit ENABLE_SDTRIG = 1'b1    // two mcontrol6 triggers, tcontrol
 ) (
     input  logic        clk,
     input  logic        reset,
@@ -56,6 +57,10 @@ module csr_unit
     input  logic [15:0] es_entropy,
     output logic        es_take,
     output logic        mseccfg_useed_out,  // U-mode may access seed (checked in riscv_cpu)
+    // Sdtrig: each trigger's enables and compare value (matched in riscv_cpu), tcontrol.mte.
+    output logic [1:0]  tr_exec, tr_load, tr_store, tr_m, tr_u, tr_napot,
+    output logic [63:0] tr_tdata2,
+    output logic        tr_mte,
 
     // Machine interrupts (ENABLE_IRQ): the pins, the platform timer, and the decision.
     input  logic        irq_msip, irq_mtip, irq_meip,
@@ -263,6 +268,23 @@ module csr_unit
                                  | ((ENABLE_PAC || ENABLE_KTRR || ENABLE_MTE || ENABLE_APRR
                                      || ENABLE_SPRR || ENABLE_GXF) ? (32'd1 << 23) : 32'd0);
 
+    // Sdtrig state (see the write enables below).
+    logic       tsel;
+    logic [1:0] t_exec, t_load, t_store, t_m, t_u, t_napot;
+    logic [63:0] t_tdata2;        // {trigger 1, trigger 0}
+    logic       tc_mte, tc_mpte;
+    logic       tsel_out, tr_mpte_out;
+    assign tsel_out    = ENABLE_SDTRIG & tsel;
+    assign tr_mpte_out = ENABLE_SDTRIG & tc_mpte;
+    assign tr_mte      = ENABLE_SDTRIG & tc_mte;
+    assign tr_exec   = ENABLE_SDTRIG ? t_exec  : 2'b0;
+    assign tr_load   = ENABLE_SDTRIG ? t_load  : 2'b0;
+    assign tr_store  = ENABLE_SDTRIG ? t_store : 2'b0;
+    assign tr_m      = ENABLE_SDTRIG ? t_m     : 2'b0;
+    assign tr_u      = ENABLE_SDTRIG ? t_u     : 2'b0;
+    assign tr_napot  = ENABLE_SDTRIG ? t_napot : 2'b0;
+    assign tr_tdata2 = ENABLE_SDTRIG ? t_tdata2 : 64'b0;
+
     // CSR read
     always_comb begin
         case (csr_addr)
@@ -325,6 +347,13 @@ module csr_unit
             12'h015: csr_rdata = !ENABLE_ZKR ? 32'b0
                                : {es_opst, 14'b0, (es_opst == 2'b10) ? es_entropy : 16'b0};
             12'h747: csr_rdata = {23'b0, mseccfg_useed_out, 8'b0};   // mseccfg: USEED only
+            CSR_TSELECT:  csr_rdata = {31'b0, tsel_out};
+            CSR_TDATA1:   csr_rdata = !ENABLE_SDTRIG ? 32'b0
+                                    : {4'd6, 17'b0, 3'b0, t_napot[tsel], t_m[tsel], 2'b0, t_u[tsel],
+                                       t_exec[tsel], t_store[tsel], t_load[tsel]};
+            CSR_TDATA2:   csr_rdata = !ENABLE_SDTRIG ? 32'b0 : (tsel ? t_tdata2[63:32] : t_tdata2[31:0]);
+            CSR_TINFO:    csr_rdata = ENABLE_SDTRIG ? 32'h0100_0040 : 32'b0;   // version 1, type 6
+            CSR_TCONTROL: csr_rdata = {24'b0, tr_mpte_out, 3'b0, tr_mte, 3'b0};
             12'h320:            csr_rdata = ENABLE_ZICNTR ? {29'b0, inhibit_ir, 1'b0, inhibit_cy} : 32'b0;
             12'hB00, 12'hC00: csr_rdata = ENABLE_ZICNTR ? mcycle[31:0]  : 32'b0;
             12'hB80, 12'hC80: csr_rdata = ENABLE_ZICNTR ? mcycle[63:32] : 32'b0;
@@ -444,6 +473,26 @@ module csr_unit
     assign es_take    = ENABLE_ZKR & (csr_go & (csr_addr == 12'h015) & (es_opst == 2'b10)) & ~exc_valid;
     assign en_mseccfg = ENABLE_ZKR & (csr_go & (csr_addr == 12'h747)) & ~exc_valid;
     assign mseccfg_useed_out = ENABLE_ZKR & useed;
+
+    // Sdtrig: two mcontrol6 triggers (tselect picks the one tdata1/tdata2 show). tdata1 keeps
+    // only match (equal 0 / NAPOT 1, WARL: anything else stores 0), m, u, execute, store,
+    // load; the rest of mcontrol6 reads 0. tdata2 is the compare address: with match = NAPOT,
+    // all ones in bits 30:0 store bit 30 as 0 (maskmax6 = 31: bit 31 is always compared).
+    // tcontrol: a trap the kernel sees sets mpte = mte, mte = 0; mret sets mte = mpte; a
+    // guarded exception and gret leave it alone (the kernel must not learn of a guarded
+    // trap). Built without: all constant 0.
+    // tdata1/tdata2 enables per trigger: tselect is decoded ahead of the late exc_valid.
+    logic en_tsel, en_tctl;
+    logic [1:0] en_tdata1, en_tdata2, tsel_1h;
+    assign tsel_1h   = {tsel, ~tsel};
+    logic [31:0] nx_tdata2;
+    assign en_tsel   = ENABLE_SDTRIG & (csr_go & (csr_addr == CSR_TSELECT)) & ~exc_valid;
+    assign en_tdata1 = {2{ENABLE_SDTRIG & csr_go & (csr_addr == CSR_TDATA1)}} & tsel_1h & {2{~exc_valid}};
+    assign en_tdata2 = {2{ENABLE_SDTRIG & csr_go & (csr_addr == CSR_TDATA2)}} & tsel_1h & {2{~exc_valid}};
+    assign nx_tdata2 = (t_napot[tsel] && csr_new_val[30:0] == 31'h7FFF_FFFF)
+                     ? {csr_new_val[31], 1'b0, csr_new_val[29:0]} : csr_new_val;
+    assign en_tctl   = ENABLE_SDTRIG & (exc_valid ? (go & ~g_trap)
+                                                  : (go & (s_mret | (s_csr & (csr_addr == CSR_TCONTROL)))));
 
     // APRR: free until locked (b31, sticky). Once locked the mask can only tighten (AND):
     // dropped permissions never come back.
@@ -602,12 +651,38 @@ module csr_unit
             minstret   <= 64'b0;
             mcounteren <= 3'b0;
             useed      <= 1'b0;
+            tsel       <= 1'b0;
+            t_exec     <= 2'b0;
+            t_load     <= 2'b0;
+            t_store    <= 2'b0;
+            t_m        <= 2'b0;
+            t_u        <= 2'b0;
+            t_napot    <= 2'b0;
+            t_tdata2   <= 64'b0;
+            tc_mte     <= 1'b0;
+            tc_mpte    <= 1'b0;
             inhibit_cy <= 1'b0;
             inhibit_ir <= 1'b0;
             mie_r      <= 3'b0;
         end else begin
             if (en_mie) mie_r <= {csr_new_val[11], csr_new_val[7], csr_new_val[3]};
             if (en_mseccfg) useed <= csr_new_val[8];
+            if (en_tsel) tsel <= csr_new_val[0];
+            for (int i = 0; i < 2; i++) begin
+                if (en_tdata1[i]) begin
+                    t_napot[i] <= csr_new_val[10:7] == 4'd1;
+                    t_m[i]     <= csr_new_val[6];
+                    t_u[i]     <= csr_new_val[3];
+                    t_exec[i]  <= csr_new_val[2];
+                    t_store[i] <= csr_new_val[1];
+                    t_load[i]  <= csr_new_val[0];
+                end
+                if (en_tdata2[i]) t_tdata2[32*i +: 32] <= nx_tdata2;
+            end
+            if (en_tctl) begin
+                tc_mte  <= exc_valid ? 1'b0 : (s_mret ? tc_mpte : csr_new_val[3]);
+                tc_mpte <= exc_valid ? tc_mte : (s_mret ? tc_mpte : csr_new_val[7]);
+            end
             if (ENABLE_ZICNTR) begin
                 mcycle <= exc_valid ? mcycle_inc : mcycle_wr;
                 if (~exc_valid) minstret <= minstret_wr;
@@ -753,4 +828,10 @@ module csr_unit
     // The guarded trap vector is frozen once PROTECT is set (like gxf_vec).
     assert property (@(posedge clk) disable iff (reset)
         $past(protect_on) |-> (gxf_tvec == $past(gxf_tvec)));
+    // Sdtrig: a guarded exception (and gret) leaves tcontrol alone, so the kernel can't read
+    // that guarded code took a trap.
+    assert property (@(posedge clk) disable iff (reset)
+        (exc_valid && go && g_trap) |=> ($stable(tc_mte) && $stable(tc_mpte)));
+    assert property (@(posedge clk) disable iff (reset)
+        (!exc_valid && go && s_gret) |=> ($stable(tc_mte) && $stable(tc_mpte)));
 endmodule

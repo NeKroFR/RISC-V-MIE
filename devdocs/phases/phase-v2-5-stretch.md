@@ -62,7 +62,7 @@ Three independent reviewers, two rounds, converged on every open item (STATE.md 
     redefining over PTEs; and with 64 KiB memories paging has no use. Revisit only for a
     Linux-class target with a relaxed constant-time rule for translations.
 
-## 5.2 Sdtrig: address triggers (`ENABLE_SDTRIG`)
+## 5.2 Sdtrig: address triggers (`ENABLE_SDTRIG`): done
 
 Debug spec 1.0, the trigger module only (no debug mode): two `mcontrol6` triggers whose only
 action is a breakpoint exception, for M-mode software (a monitor, a debugger stub, the kernel
@@ -93,8 +93,8 @@ watching U).
     (tag memory) or the fetch.
   - `equal` compares all 32 bits; NAPOT compares the bits above the range.
 - **Action.** A breakpoint exception, cause 3, before the instruction has any effect (no
-  register write, no store, no unit started, no reservation change). `mepc` = the
-  instruction, `mtval` = the matched address (`pc` for execute, the access address for a
+  register write, no store, no unit started; the trap clears the reservation, like every
+  trap). `mepc` = the instruction, `mtval` = the matched address (`pc` for execute, the access address for a
   load/store).
 - **Priority** (privileged spec): the execute breakpoint above every other exception (a new
   top tier, above the fetch fault); a load/store breakpoint after the decode and PAC tiers,
@@ -119,10 +119,66 @@ and a PMP fault; U-mode access to the trigger CSRs is illegal. `config_test`: th
 both ways. SVAs: nothing fires while G = 1; a fired trigger traps with cause 3; tcontrol is
 untouched by a guarded exception.
 
-## Later (own specs first)
+**As built.** As specified. Off build vs e11713f EQUIVALENT (3428/3428). sdtrig_test 80
+checks, including LR/SC/AMO triggers, a tagged pointer with MTE on, and a NAPOT range of half the
+address space (bit 31 is always compared); 25 RTL mutants, all caught. The load/store breakpoint
+merges in the late cause path (with KTRR), not the early tier: the first version put it in the
+early tier and cost a level (54). Depth is unchanged on full (53/52) and max (55/54). Cells full
+115,990 (+1.38% on the baseline), max 132,859 (+1.24%): over synth-check's 1% limit, so it fails
+on cells until the baseline is regenerated, which needs the user's approval.
 
-- **5.3 Zfinx.** Single-precision FP on the integer registers: no FP register file, no
-  `mstatus.FS`, no `flw`/`fsw`; `fcsr` is the only new state (cleared or banked across
-  genter/gexit: `fflags` would leak facts about guarded computation). Multi-cycle behind
-  `stall` with a fixed latency per opcode (no early-out on zero, subnormal or NaN), checked
-  against the host's IEEE single precision.
+## 5.3 Zfinx: single-precision FP in the integer registers (`ENABLE_ZFINX`)
+
+Ratified Zfinx (v1.0), single precision only. The FP operations read and write the x
+registers: no FP register file, no `flw`/`fsw`/`fmv`, no `mstatus.FS` (reads 0), `misa.F`
+stays 0 (Zfinx doesn't set it). GCC builds it as `-march=..._zfinx` (GCC 13 here).
+
+- **Instructions.** OP-FP with fmt = S: `fadd`, `fsub`, `fmul`, `fdiv`, `fsqrt`, `fsgnj`,
+  `fsgnjn`, `fsgnjx`, `fmin`, `fmax`, `fcvt.w.s`, `fcvt.wu.s`, `fcvt.s.w`, `fcvt.s.wu`,
+  `feq`, `flt`, `fle`, `fclass`; and `fmadd`, `fmsub`, `fnmsub`, `fnmadd` (R4: rs3 is
+  `insn[31:27]`, read through the register file's third port, which AUT uses for rd). Any
+  other fmt, a reserved rm (5, 6), or rm = 7 (dynamic) while `frm` holds 5..7 is illegal (2).
+  `x0` as a destination discards the result, as everywhere.
+- **IEEE 754-2008 / RISC-V semantics.** Subnormals in hardware (inputs and results, no
+  flush). Five rounding modes (RNE, RTZ, RDN, RUP, RMM), static or from `frm`. Flags NV,
+  DZ, OF, UF, NX; tininess after rounding; UF only when also inexact. Every NaN result is the
+  canonical NaN `0x7FC0_0000`; a signaling NaN input raises NV where the spec says so.
+  `fmin`/`fmax` are 754-2019 minimumNumber/maximumNumber (-0 < +0, one NaN returns the
+  other operand). `fcvt.w[u].s` saturate (NaN and +inf to the max) and raise NV when out of
+  range. FMA is fused (one rounding).
+- **CSRs.** `fflags` (0x001), `frm` (0x002), `fcsr` (0x003): user CSRs, U-mode may access
+  them (an exception to the "address [9:8] = 00 traps from U" rule, like the counters).
+  Reset 0.
+- **GXF: banked `fcsr`.** Guarded code gets its own `fcsr`, cleared by `genter` (RNE, no
+  flags); the kernel's is held aside and comes back at `gexit`. Otherwise the sticky
+  `fflags` would tell the kernel facts about guarded computation (an inexact or underflow
+  says something about secret operands), and a kernel-set `frm` would steer guarded results.
+  Guarded exceptions stay in the guarded bank.
+- **Microarchitecture.** A multi-cycle unit behind `stall`, like PAC and RV32M: the start
+  cycle latches the operands (and rs3), the result returns on the valid cycle, latency fixed
+  per opcode class, never operand-dependent (no early-out on zero, infinity, NaN or
+  subnormal). One fused multiply-add datapath serves `fadd`/`fsub`/`fmul`/`fmadd` and
+  friends (b = 1.0 for add, c = -0 for multiply); a 2-bit-per-cycle digit recurrence serves
+  `fdiv`/`fsqrt`; the rest (sign injection, min/max, compares, class, conversions) is a short
+  path. Each stage's depth stays under the core's critical path; the unit's result enters the
+  result mux from a register. A fetch-faulted instruction or an execute breakpoint starts
+  nothing (as for the other units). No result cache.
+- **Off.** OP-FP / FMADD opcodes and 0x001-0x003 illegal; the off build proven equivalent to
+  the previous commit.
+- **Config.** `zfinx` requires token, `march` gains `_zfinx`; on in full/max, off in
+  mcu/minimal/rv32im; sweep `no-zfinx`. The cell growth in full/max moves `synth_baseline.txt`,
+  which needs the user's approval.
+
+**Tests.** `sim/verilator/fpu/`: the unit against the host's IEEE single precision
+(`fesetround`, `fetestexcept`, `fmaf`; NaN results canonicalised, min/max and the saturating
+conversions modelled in C), millions of random and edge vectors (zeros, subnormals,
+min/max normal, infinities, quiet and signaling NaNs, halfway cases) in every rounding mode,
+results and flags bit-exact, and the latency per opcode constant (wired into `make test`).
+`zfinx_test`: compiled C float code (arithmetic, conversions, compares) against expected bit
+patterns, `frm`/`fflags`/`fcsr` behaviour, dynamic rounding, illegal rm, U-mode access, the
+GXF bank (guarded flags invisible to the kernel, kernel `frm` not seen by guarded code).
+`config_test`: the CSRs and an OP-FP instruction both ways.
+
+## Later
+
+Nothing further is planned for phase 5 (see the declined list above).

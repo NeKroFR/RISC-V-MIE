@@ -21,7 +21,8 @@ module riscv_cpu
     parameter bit ENABLE_ZBB      = 1'b1,   // basic bit manipulation (clz, cpop, min/max, rotates, ...)
     parameter bit ENABLE_ZBS      = 1'b1,   // single-bit ops: bset/bclr/binv/bext (+ immediates)
     parameter bit ENABLE_C        = 1'b1,   // compressed instructions (Zca): IALIGN 16
-    parameter bit ENABLE_ZKR      = 1'b1    // entropy source: the seed CSR (es_* pins), mseccfg.USEED
+    parameter bit ENABLE_ZKR      = 1'b1,   // entropy source: the seed CSR (es_* pins), mseccfg.USEED
+    parameter bit ENABLE_SDTRIG   = 1'b1    // two address triggers (tselect..tcontrol), breakpoint only
 ) (
     input logic clk,
     input logic reset,
@@ -150,8 +151,13 @@ module riscv_cpu
     // A fetch-faulted instruction never existed: it traps in one cycle whatever its bits
     // decode as, and starts no unit (else the trap's latency would tell what the denied word
     // is, an M-mode WFI word would hang, and an orphaned run would feed the next PAC/MUL).
+    // An execute breakpoint (Sdtrig) is the same: the instruction never runs.
     logic f_ifetch;   // fetch fault (fault tiers, below)
-    assign qarma_start  = is_pac & ~qarma_busy & ~f_ifetch;
+    logic f_bpx;      // execute breakpoint (triggers, below)
+    logic f_bpd;      // load/store breakpoint (triggers, below)
+    logic f_front;    // either: the instruction neither stalls nor starts a unit
+    assign f_front      = f_bpx | f_ifetch;
+    assign qarma_start  = is_pac & ~qarma_busy & ~f_front;
     assign pac_auth_fail = is_aut & qarma_valid & (qarma_result[31:0] != rd3);
 
     // Stall the whole pipeline while a multi-cycle unit is running (QARMA for PAC,
@@ -161,7 +167,7 @@ module riscv_cpu
     logic is_wfi, wfi_wake, irq_take;
     logic is_lr, is_sc, is_amo;   // A extension (0 without ENABLE_A)
     assign stall = ((is_pac & ~qarma_valid) | (is_muldiv & ~muldiv_valid) | (is_wfi & ~wfi_wake))
-                   & ~f_ifetch;
+                   & ~f_front;
 
     // Fetch. With C (IALIGN 16) an instruction can start at pc[1] = 1: its low half is then
     // the upper half of `instr`, and a 32-bit one's high half is the lower half of
@@ -291,7 +297,7 @@ module riscv_cpu
                            & (~csr_writes | ((priv_mode == 2'b00) & ~mseccfg_useed));
     assign csr_unimpl = csr_ro_write | (is_csr & ~is_known_csr(insn[31:20], PMP_ENTRIES, ENABLE_PAC, ENABLE_KTRR,
                                                 ENABLE_MTE, ENABLE_APRR, ENABLE_SPRR, ENABLE_GXF,
-                                                ENABLE_ZICNTR, ENABLE_ZKR))
+                                                ENABLE_ZICNTR, ENABLE_ZKR, ENABLE_SDTRIG))
                       | csr_cnt_denied | csr_seed_denied;
 
     assign is_load = (insn[6:0] == 7'b0000011) | is_lr;   // LR.W is a word load
@@ -326,6 +332,43 @@ module riscv_cpu
     assign mte_strip = mte_en & rd1[31];
 
     assign data_addr_eff = mte_strip ? (agu_addr & ~mie_pkg::MTE_TAG_MASK) : agu_addr;
+
+    // Sdtrig: two mcontrol6 address triggers (csr_unit holds them). A trigger is armed in the
+    // current mode by its m bit (and tcontrol.mte) or its u bit; execute compares pc, load and
+    // store compare the access address PMP checks (after the MTE strip); equal compares all 32
+    // bits, NAPOT the bits above the range (tdata2's trailing ones and the 0 above them; bit
+    // 31 always). Nothing fires while G = 1: a kernel-set trigger must not see guarded code.
+    // The fired tiers (f_bpx, f_bpd) trap with cause 3 before the instruction does anything.
+    logic [1:0]  tr_exec, tr_load, tr_store, tr_m, tr_u, tr_napot;
+    logic [63:0] tr_tdata2;
+    logic        tr_mte;
+    if (ENABLE_SDTRIG) begin : g_trig
+        logic [1:0] t_ok, t_hx, t_hd;
+        logic       t_ld, t_st;
+        assign t_ld = is_load | is_amo;   // loads, LR, AMOs
+        assign t_st = is_store;           // stores, SC, AMOs
+        for (genvar i = 0; i < 2; i++) begin : g_t
+            logic [31:0] t, mask;
+            assign t      = tr_tdata2[32*i +: 32];
+            // NAPOT: bit k is ignored iff bits k-1..0 of tdata2 are all ones (an AND prefix
+            // tree; the same mask as t ^ (t + 1), without the adder).
+            always_comb begin
+                mask = {t[30:0], 1'b1};
+                for (int l = 0; l < 5; l++)
+                    mask = mask & ((mask << (1 << l)) | ((32'd1 << (1 << l)) - 32'd1));
+                mask = mask & {1'b0, {31{tr_napot[i]}}};
+            end
+            assign t_ok[i] = (priv_mode == 2'b11) ? (tr_m[i] & tr_mte) : tr_u[i];
+            assign t_hx[i] = tr_exec[i] & t_ok[i] & (((pc ^ t) & ~mask) == 32'b0);
+            assign t_hd[i] = t_ok[i] & ((tr_load[i] & t_ld) | (tr_store[i] & t_st))
+                           & (((data_addr_eff ^ t) & ~mask) == 32'b0);
+        end
+        assign f_bpx = ~gxf_g & (|t_hx);
+        assign f_bpd = ~gxf_g & (|t_hd);
+    end else begin : g_no_trig
+        assign f_bpx = 1'b0;
+        assign f_bpd = 1'b0;
+    end
 
     // A2: STG recolors a granule -- like a store, it must have write permission to it (ARM
     // MTE requires write access for a tag store). Route STG through PMP's write check exactly
@@ -443,6 +486,9 @@ module riscv_cpu
     // Named fault-tier conditions, highest to lowest priority, and the cumulative "some
     // higher tier is asserted" chain. Single source of truth for both the priority merge
     // below and its full-ladder SVA (audit B2), so the two can't drift.
+    // Sdtrig adds two tiers (privileged-spec order): the execute breakpoint above everything
+    // (f_bpx, tier 0) and the load/store breakpoint after the PAC tier (f_bpd, tier 4b).
+    // Both are constant 0 without ENABLE_SDTRIG.
     logic f_imis, f_ctrl, f_pac, f_lmis, f_smis, f_ktrr, f_pload, f_pstore, f_mte;
     assign f_ifetch = fetch_lo_fault | fetch_hi_fault;
     assign f_imis   = instr_addr_misaligned;
@@ -454,12 +500,13 @@ module riscv_cpu
     assign f_pload  = pmp_load_fault;
     assign f_pstore = pmp_store_fault;
     assign f_mte    = tag_sync_fault;
-    logic hi1, hi2, hi3, hi4, hi5, hi6, hi7, hi8, hi9;  // hi_k = OR of tiers 1..k
-    assign hi1 = f_ifetch;
-    assign hi2 = hi1 | f_imis;
-    assign hi3 = hi2 | f_ctrl;
-    assign hi4 = hi3 | f_pac;
-    assign hi5 = hi4 | f_lmis;
+    logic hi1, hi2, hi3, hi4, hi4b, hi5, hi6, hi7, hi8, hi9;  // hi_k = OR of tiers 0..k
+    assign hi1  = f_bpx | f_ifetch;
+    assign hi2  = hi1 | f_imis;
+    assign hi3  = hi2 | f_ctrl;
+    assign hi4  = hi3 | f_pac;
+    assign hi4b = hi4 | f_bpd;
+    assign hi5  = hi4b | f_lmis;
     assign hi6 = hi5 | f_smis;
     assign hi7 = hi6 | f_ktrr;
     assign hi8 = hi7 | f_pload;
@@ -473,51 +520,54 @@ module riscv_cpu
     // merged outputs instead of rippling through every higher tier's mux. hi_k is ordered so
     // the latest tiers enter last. exc_valid is separate from the cause value because cause 0
     // (instr-misaligned) would otherwise alias the "no trap" sentinel.
-    logic s_ifetch, s_imis, s_ctrl, s_pac, s_lmis, s_smis, s_ktrr, s_pload, s_pstore, s_mte;
-    assign s_ifetch = f_ifetch;
+    logic s_bpx, s_ifetch, s_imis, s_ctrl, s_pac, s_ktrr, s_pload, s_pstore, s_mte;
+    assign s_bpx    = f_bpx;
+    assign s_ifetch = f_ifetch & ~f_bpx;
     assign s_imis   = f_imis   & ~hi1;
     assign s_ctrl   = f_ctrl   & ~hi2;
     assign s_pac    = f_pac    & ~hi3;
-    assign s_lmis   = f_lmis   & ~hi4;
-    assign s_smis   = f_smis   & ~hi5;
     assign s_ktrr   = f_ktrr   & ~hi6;
     assign s_pload  = f_pload  & ~hi7;
     assign s_pstore = f_pstore & ~hi8;
     assign s_mte    = f_mte    & ~hi9;
     // exc_valid as a flat OR with the late data-side tiers entering last (perf C11): the
     // early tiers and the KTRR/MTE checks first, the PMP fault (built directly as load|store
-    // in pmp_unit) at the final gate. Same function as hi9 | f_mte.
+    // in pmp_unit) at the final gate. Same function as hi9 | f_mte. The load/store breakpoint
+    // is an address compare like KTRR's, so it joins there, not with the early tiers.
     logic exc_early;
     assign exc_early = hi4 | f_lmis | f_smis;
     // An interrupt (decided in csr_unit, from registers and pins: early) preempts the whole
     // instruction, so it joins exc_valid ahead of every fault; the synchronous merge above and
     // its cause are untouched (csr_unit records the interrupt cause instead).
-    assign exc_valid = (irq_take | exc_early | f_ktrr | f_mte) | pmp_data_fault;
+    assign exc_valid = (irq_take | exc_early | (f_ktrr | f_bpd) | f_mte) | pmp_data_fault;
 
     logic [4:0] ctrl_cause, pload_cause, pstore_cause;
     assign ctrl_cause   = (|trap_cause) ? {1'b0, trap_cause} : CAUSE_ILLEGAL;
     assign pload_cause  = load_overlay  ? CAUSE_PERM : CAUSE_LOAD;    // perf C13: per-entry
     assign pstore_cause = store_overlay ? CAUSE_PERM : CAUSE_STORE;   // overlay bits from pmp
-    // Cause, split at the early/late boundary (perf C13): tiers 1-6 (fetch, misalign, decode,
-    // PAC) settle early, so their one-hot AND-OR is ready long before the data-side checks;
-    // the four late tiers (KTRR, PMP load, PMP store, MTE) pick their cause through a short
-    // mux tree with the late fault bits as selects, and hi6 (early) chooses between the two.
-    // Same function as the flat AND-OR over all ten s_k: no fault => 0.
-    logic [4:0] early_cause, late_cause;
-    assign early_cause = ({5{s_ifetch}} & CAUSE_IFETCH)
+    // Cause, split at the early/late boundary (perf C13): the tiers up to PAC and the misaligned
+    // ones settle early; the late ones (load/store breakpoint, KTRR, PMP load, PMP store, MTE:
+    // all behind the data address) pick their cause through a short mux tree with the late
+    // fault bits as selects, and exc_early (early) chooses between the two. The breakpoint
+    // outranks the misaligned tiers, so it also selects inside the early side. Same function as
+    // a flat AND-OR over the one-hot tiers: no fault => 0.
+    logic [4:0] front_cause, mis_cause, late_cause;
+    assign mis_cause   = f_bpd ? CAUSE_EBREAK : (f_lmis ? CAUSE_LOAD_MISALIGN : CAUSE_STORE_MISALIGN);
+    assign front_cause = ({5{s_bpx}}    & CAUSE_EBREAK)        // execute breakpoint: cause 3
+                       | ({5{s_ifetch}} & CAUSE_IFETCH)
                        | ({5{s_imis}}   & CAUSE_INSTR_MISALIGN)
                        | ({5{s_ctrl}}   & ctrl_cause)
                        | ({5{s_pac}}    & CAUSE_PAC)
-                       | ({5{s_lmis}}   & CAUSE_LOAD_MISALIGN)
-                       | ({5{s_smis}}   & CAUSE_STORE_MISALIGN);
-    assign late_cause  = (f_ktrr | f_pload) ? (f_ktrr ? CAUSE_KTRR : pload_cause)
-                                            : (f_pstore ? pstore_cause : (f_mte ? CAUSE_MTE : 5'd0));
-    assign trap_cause_merged = hi6 ? early_cause : late_cause;
+                       | ({5{~hi4}}     & mis_cause);
+    assign late_cause  = ((f_ktrr | f_bpd) | f_pload)
+                       ? ((f_ktrr | f_bpd) ? (f_bpd ? CAUSE_EBREAK : CAUSE_KTRR) : pload_cause)
+                       : (f_pstore ? pstore_cause : (f_mte ? CAUSE_MTE : 5'd0));
+    assign trap_cause_merged = exc_early ? front_cause : late_cause;
     // The cause csr_unit records: an interrupt's code (decided early, from registers and pins)
     // rides on the early side of the same select, so it adds no depth after the late tiers.
     // trap_cause_merged stays the synchronous cause the tier SVAs check.
     logic [4:0] irq_cause, trap_cause_rec;
-    assign trap_cause_rec = (hi6 | irq_take) ? (irq_take ? irq_cause : early_cause) : late_cause;
+    assign trap_cause_rec = (exc_early | irq_take) ? (irq_take ? irq_cause : front_cause) : late_cause;
 
     // mtval: misaligned target for instr-misalign; faulting (effective) address for
     // data-address / PMP / KTRR / APRR / EMTE; the auth-failing pointer for PAC; 0 for the
@@ -526,12 +576,16 @@ module riscv_cpu
     // the four early tiers alone: none of them => it was a data fault => the address. That
     // keeps the late PMP/KTRR/MTE faults out of trap_val entirely (perf C8). With no exception
     // the value is a don't-care (now the address; `make equiv` runs with NOMATCH=trap_val).
-    logic t_ifetch, t_imis, t_pac, t_data;
-    assign t_ifetch = f_ifetch;
+    // A load/store breakpoint is below hi4, so it reports the access address like the data
+    // tiers; an execute breakpoint reports pc.
+    logic t_bpx, t_ifetch, t_imis, t_pac, t_data;
+    assign t_bpx    = f_bpx;
+    assign t_ifetch = f_ifetch & ~f_bpx;
     assign t_imis   = f_imis & ~hi1;
     assign t_pac    = f_pac  & ~hi3;
     assign t_data   = ~hi4;
-    assign trap_val = ({32{t_ifetch}} & (fetch_lo_fault ? pc : pc_hi))
+    assign trap_val = ({32{t_bpx}}    & pc)
+                    | ({32{t_ifetch}} & (fetch_lo_fault ? pc : pc_hi))
                     | ({32{t_imis}}   & pc_target)
                     | ({32{t_pac}}    & rd1)          // the pointer that failed auth
                     | ({32{t_data}}   & data_addr_eff);
@@ -544,7 +598,8 @@ module riscv_cpu
         .ENABLE_MTE(ENABLE_MTE), .ENABLE_EMTE(ENABLE_EMTE), .ENABLE_APRR(ENABLE_APRR),
         .ENABLE_SPRR(ENABLE_SPRR), .ENABLE_GXF(ENABLE_GXF), .ENABLE_ZICNTR(ENABLE_ZICNTR),
         .ENABLE_IRQ(ENABLE_IRQ), .ENABLE_A(ENABLE_A), .ENABLE_C(ENABLE_C),
-        .ENABLE_B(ENABLE_ZBA && ENABLE_ZBB && ENABLE_ZBS), .ENABLE_ZKR(ENABLE_ZKR)
+        .ENABLE_B(ENABLE_ZBA && ENABLE_ZBB && ENABLE_ZBS), .ENABLE_ZKR(ENABLE_ZKR),
+        .ENABLE_SDTRIG(ENABLE_SDTRIG)
     ) csr (
         .clk(clk),
         .reset(reset),
@@ -573,6 +628,8 @@ module riscv_cpu
         .mcounteren_out(mcounteren),
         .es_opst(es_opst), .es_entropy(es_entropy), .es_take(es_take),
         .mseccfg_useed_out(mseccfg_useed),
+        .tr_exec(tr_exec), .tr_load(tr_load), .tr_store(tr_store), .tr_m(tr_m), .tr_u(tr_u),
+        .tr_napot(tr_napot), .tr_tdata2(tr_tdata2), .tr_mte(tr_mte),
         .irq_msip(irq_msip), .irq_mtip(irq_mtip), .irq_meip(irq_meip), .mtime(mtime),
         .is_wfi(is_wfi), .irq_take(irq_take), .irq_cause(irq_cause), .wfi_wake(wfi_wake),
         .pmpcfg_out(pmpcfg),
@@ -628,7 +685,7 @@ module riscv_cpu
         .clk(clk),
         .reset(reset),
         .start(muldiv_start),
-        .kill(f_ifetch),
+        .kill(f_front),
         .op(insn[14:12]),
         .a(rd1),
         .b(rd2),
@@ -814,9 +871,17 @@ module riscv_cpu
     // stalled (interrupts wait for ~stall, an AUT failure fires on qarma_valid): the trap
     // entry gate on ~stall (B1) is now defence in depth.
     assert property (@(posedge clk) disable iff (reset)
-        f_ifetch |-> (!stall && !qarma_start));
+        f_front |-> (!stall && !qarma_start));
     assert property (@(posedge clk) disable iff (reset)
-        (f_ifetch && !muldiv_busy) |=> !muldiv_busy);
+        (f_front && !muldiv_busy) |=> !muldiv_busy);
+    // Sdtrig: no trigger fires while G = 1 or without the feature, and a fired one reports
+    // pc (execute) or the access address (load/store) as mtval.
+    assert property (@(posedge clk) disable iff (reset)
+        (f_bpx | f_bpd) |-> (ENABLE_SDTRIG && !gxf_g));
+    assert property (@(posedge clk) disable iff (reset)
+        f_bpx |-> (trap_val == pc));
+    assert property (@(posedge clk) disable iff (reset)
+        (~hi4 & f_bpd) |-> (trap_val == data_addr_eff));
     assert property (@(posedge clk) disable iff (reset)
         stall |-> !exc_valid);
     // C5: the dedicated address adder equals the ALU's address add on every memory op.
@@ -832,7 +897,9 @@ module riscv_cpu
     // cause; with the completeness pair below this pins the merge to the top fault in every
     // combination, catching a reorder the per-primitive tests never exercise together.
     assert property (@(posedge clk) disable iff (reset)
-        f_ifetch |-> (exc_valid && trap_cause_merged == CAUSE_IFETCH));
+        f_bpx |-> (exc_valid && trap_cause_merged == CAUSE_EBREAK));
+    assert property (@(posedge clk) disable iff (reset)
+        (~f_bpx & f_ifetch) |-> (exc_valid && trap_cause_merged == CAUSE_IFETCH));
     assert property (@(posedge clk) disable iff (reset)
         (~hi1 & f_imis) |-> (exc_valid && trap_cause_merged == CAUSE_INSTR_MISALIGN));
     assert property (@(posedge clk) disable iff (reset)
@@ -841,7 +908,9 @@ module riscv_cpu
     assert property (@(posedge clk) disable iff (reset)
         (~hi3 & f_pac) |-> (exc_valid && trap_cause_merged == CAUSE_PAC));
     assert property (@(posedge clk) disable iff (reset)
-        (~hi4 & f_lmis) |-> (exc_valid && trap_cause_merged == CAUSE_LOAD_MISALIGN));
+        (~hi4 & f_bpd) |-> (exc_valid && trap_cause_merged == CAUSE_EBREAK));
+    assert property (@(posedge clk) disable iff (reset)
+        (~hi4b & f_lmis) |-> (exc_valid && trap_cause_merged == CAUSE_LOAD_MISALIGN));
     assert property (@(posedge clk) disable iff (reset)
         (~hi5 & f_smis) |-> (exc_valid && trap_cause_merged == CAUSE_STORE_MISALIGN));
     assert property (@(posedge clk) disable iff (reset)

@@ -29,6 +29,7 @@ nothing commits and the core traps.
 | Zbs | BSET, BCLR, BINV, BEXT and the immediate forms BSETI, BCLRI, BINVI, BEXTI |
 | Zicsr | CSRRW, CSRRS, CSRRC, CSRRWI, CSRRSI, CSRRCI |
 | Zkr | the `seed` CSR: 16 bits from the SoC's entropy source (see [Entropy source](#entropy-source-zkr)) |
+| Sdtrig | two address triggers (execute / load / store, equal or NAPOT) raising a breakpoint (see [Triggers](#triggers-sdtrig)) |
 | Zifencei | FENCE.I (a no-op: no cache, and a store to IMEM is visible to the next fetch) |
 | Zicntr | RDCYCLE, RDTIME, RDINSTRET (+ high halves) |
 | Machine mode | MRET; WFI (waits for an interrupt; a no-op without `ENABLE_IRQ`) |
@@ -41,7 +42,7 @@ nothing commits and the core traps.
 The optional features are parameters on `Top` (passed to `riscv_cpu`): `ENABLE_M`,
 `ENABLE_PAC`, `ENABLE_KTRR`, `PMP_ENTRIES` (0 to 16, default 4), `ENABLE_MTE`, `ENABLE_EMTE`,
 `ENABLE_APRR`, `ENABLE_SPRR`, `ENABLE_GXF`, `ENABLE_ZIFENCEI`, `ENABLE_ZICNTR`,
-`ENABLE_IRQ`, `ENABLE_A`, `ENABLE_ZBA`, `ENABLE_ZBB`, `ENABLE_ZBS`, `ENABLE_C`, `ENABLE_ZKR`. All default to on. Profiles are in `configs/`.
+`ENABLE_IRQ`, `ENABLE_A`, `ENABLE_ZBA`, `ENABLE_ZBB`, `ENABLE_ZBS`, `ENABLE_C`, `ENABLE_ZKR`, `ENABLE_SDTRIG`. All default to on. Profiles are in `configs/`.
 
 ![Configuration](./img/config.svg)
 
@@ -203,7 +204,7 @@ results.
 | 0 | instruction address misaligned (jump or branch to a non-4-byte target; never with C) |
 | 1 | instruction access fault (PMP, or fetch outside IMEM) |
 | 2 | illegal instruction (also GXF misuse) |
-| 3 | breakpoint (EBREAK) |
+| 3 | breakpoint (EBREAK, or a trigger: [Sdtrig](#triggers-sdtrig)) |
 | 4 | load address misaligned |
 | 5 | load access fault (PMP) |
 | 6 | store address misaligned |
@@ -221,6 +222,9 @@ results.
 One instruction can hit several faults at once. The highest one is reported:
 
 ![Fault priority](./img/fault-priority.svg)
+
+The two breakpoint tiers exist with `ENABLE_SDTRIG`: an execute trigger is above everything (as
+the privileged spec orders it), a load/store trigger after PAC. Without triggers they never fire.
 
 Cause 0 is a real cause, so "trap or not" is a separate bit (`exc_valid`), not "cause != 0".
 With C it can't happen: every jump target is 2-byte aligned.
@@ -247,6 +251,12 @@ set by hardware, grey reads 0.
 | `0x344` | mip | pending MSIP (b3), MTIP (b7), MEIP (b11): follow the pins, writes ignored |
 | `0x747` | mseccfg | Zkr: USEED (b8) lets U-mode access `seed` (reset 0); other bits read 0 |
 | `0x757` | mseccfgh | Zkr: reads 0 |
+| `0x7A0` | tselect | Sdtrig: which trigger `tdata1`/`tdata2` show, 0 or 1 ([Triggers](#triggers-sdtrig)) |
+| `0x7A1` | tdata1 | Sdtrig: `mcontrol6` (type 6): match (equal/NAPOT), m, u, execute, store, load |
+| `0x7A2` | tdata2 | Sdtrig: the compare address (NAPOT: trailing ones give the range) |
+| `0x7A3` | tdata3 | Sdtrig: reads 0 (no `textra32`) |
+| `0x7A4` | tinfo | Sdtrig: `0x0100_0040` (version 1, type 6) |
+| `0x7A5` | tcontrol | Sdtrig: mte (b3), mpte (b7): M-mode triggers armed, saved across a trap |
 | `0xB00`, `0xB80` | mcycle, mcycleh | clock count, 64 bits (stalls included; not while `G` = 1) |
 | `0xB02`, `0xB82` | minstret, minstreth | completed instructions, 64 bits (a trapped one doesn't count; nor guarded ones) |
 | `0xC00`-`0xC02`, `0xC80`-`0xC82` | cycle, time, instret (+h) | read-only copies for U-mode; `time` is the cycle count (no timer yet) |
@@ -606,6 +616,36 @@ core pulses `es_take` when an instruction consumed them.
 - **Top's source** (`entropy_src.sv`) is a simulation model: a fixed-seed xorshift, BIST for
   64 cycles after reset, WAIT for 128 cycles after each take, never DEAD. It is not a TRNG. A
   real SoC connects a physical noise source and its health tests.
+
+### Triggers (Sdtrig)
+
+`ENABLE_SDTRIG`: the Sdtrig trigger module (debug spec 1.0) without debug mode: two
+`mcontrol6` address triggers whose action is a breakpoint exception, for M-mode software (a
+monitor, a debugger stub, a kernel watching U-mode). `tselect` picks the trigger that
+`tdata1`/`tdata2` show.
+
+- **Match.** `execute` compares `pc` (with C, the address of the instruction's first half);
+  `load` and `store` compare the access address after the MTE strip, the one PMP checks (loads
+  and LR, stores and SC, AMOs both; not `LDG`/`STG` or fetches). `match` 0 compares all 32
+  bits; 1 (NAPOT) compares the bits above the range that `tdata2`'s trailing ones and the 0
+  above them encode (`maskmax6` = 31: bit 31 is always compared). Other `match` values store 0.
+- **Modes.** `u` arms a trigger in U-mode, `m` in M-mode, the latter only while `tcontrol.mte`
+  is set. A trap the kernel sees (to `mtvec`, interrupts included) saves `mte` in `mpte` and
+  clears it, so a handler doesn't re-trigger itself; `mret` restores it. A guarded exception
+  and `gret` leave `tcontrol` alone (the kernel must not learn that guarded code trapped).
+- **Action.** Cause 3 before the instruction does anything: no register write, store or unit
+  start. (The trap clears an LR reservation, as every trap does, so an SC resumed after its
+  breakpoint fails and the usual retry loop runs again.) `mepc` = the instruction, `mtval` =
+  `pc` (execute) or the access address. An execute breakpoint, like a fetch fault, neither stalls nor starts a unit.
+  Priority: see [Fault priority](#fault-priority).
+- **GXF.** No trigger fires while `G` = 1, so a kernel-set trigger never sees guarded code
+  (like the counters and interrupts).
+- **Not built:** debug mode (`dmode`, action 1), chains, data-value match (`select`), sizes,
+  `hit` bits, `textra32` (`tdata3` reads 0), S/VS/VU modes: those fields read 0.
+
+`sdtrig_test` covers the CSRs and WARL, execute/load/store triggers in both modes, NAPOT,
+`tcontrol` across a trap, `mret` and a guarded exception, the priority over a fetch fault, a
+misaligned access and a PMP fault, LR/SC/AMO, a tagged pointer with MTE on, and G = 1.
 
 ## Multi-cycle units
 

@@ -6,9 +6,11 @@
 
 ladder: "highest priority first" {
   class: group
-  grid-rows: 8
+  grid-rows: 10
   grid-columns: 2
   grid-gap: 6
+  nb: "3" { class: control; width: 110; style.font-size: 18 }
+  db: "execute breakpoint (Sdtrig trigger on pc)" { class: control; width: 440; style.bold: false }
   n0: "1" { class: fault; width: 110; style.font-size: 18 }
   d0: "instruction fetch fault (PMP X, fetch outside IMEM)" { class: fault; width: 440; style.bold: false }
   n1: "0" { class: fault; width: 110; style.font-size: 18 }
@@ -17,6 +19,8 @@ ladder: "highest priority first" {
   d2: "illegal, ebreak, ecall (incl. GXF misuse)" { class: control; width: 440; style.bold: false }
   n3: "18" { class: crypto; width: 110; style.font-size: 18 }
   d3: "PAC authentication failure" { class: crypto; width: 440; style.bold: false }
+  nd: "3" { class: control; width: 110; style.font-size: 18 }
+  dd: "load / store breakpoint (Sdtrig trigger on the address)" { class: control; width: 440; style.bold: false }
   n4: "4 / 6" { class: mux; width: 110; style.font-size: 18 }
   d4: "load / store misaligned" { class: mux; width: 440; style.bold: false }
   n5: "24" { class: fault; width: 110; style.font-size: 18 }

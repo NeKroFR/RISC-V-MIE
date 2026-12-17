@@ -46,6 +46,13 @@ package mie_pkg;
     localparam logic [11:0] CSR_GXF_EPC = 12'h7D5;
     localparam logic [11:0] CSR_GXF_CAUSE = 12'h7D6;
     localparam logic [11:0] CSR_GXF_TVAL = 12'h7D7;
+    // Sdtrig (debug spec 1.0, trigger module): standard addresses.
+    localparam logic [11:0] CSR_TSELECT  = 12'h7A0;
+    localparam logic [11:0] CSR_TDATA1   = 12'h7A1;
+    localparam logic [11:0] CSR_TDATA2   = 12'h7A2;
+    localparam logic [11:0] CSR_TDATA3   = 12'h7A3;
+    localparam logic [11:0] CSR_TINFO    = 12'h7A4;
+    localparam logic [11:0] CSR_TCONTROL = 12'h7A5;
 
     // MTE pointer tag: bits [27:24] of a DMEM pointer (slack in the fixed memory map,
     // see devdocs/CONVENTIONS.md "Memory map"). Stripped before decode when MTE is enabled.
@@ -66,7 +73,8 @@ package mie_pkg;
     function automatic logic is_known_csr(input logic [11:0] addr, input int pmp_n,
                                           input logic pac, input logic ktrr, input logic mte,
                                           input logic aprr, input logic sprr, input logic gxf,
-                                          input logic zicntr, input logic zkr);
+                                          input logic zicntr, input logic zkr,
+                                          input logic sdtrig);
         return (addr == 12'h300) || (addr == 12'h301)      // mstatus, misa
              || (addr == 12'h304) || (addr == 12'h305)      // mie, mtvec
              || (addr >= 12'h340 && addr <= 12'h344)         // mscratch, mepc, mcause, mtval, mip
@@ -87,6 +95,7 @@ package mie_pkg;
                             || (addr >= 12'hC80 && addr <= 12'hC82)))
              || (zkr && (addr == 12'h015                           // seed
                          || addr == 12'h747 || addr == 12'h757))     // mseccfg, mseccfgh
+             || (sdtrig && addr >= CSR_TSELECT && addr <= CSR_TCONTROL)   // tselect..tcontrol
              || (addr >= 12'hF11 && addr <= 12'hF14);        // mvendorid, marchid, mimpid, mhartid
     endfunction
 

@@ -12,10 +12,10 @@ Custom RV32IMAC core simulated via Verilator. One instruction per cycle; PAC (7 
 
 | Feature | Details |
 | ------- | ------- |
-| **ISA** | RV32IMAC + Zicsr + Zba/Zbb/Zbs + Zkr + PAC (custom-0) + MTE (custom-1) + GXF (custom-2); each optional ([build your own core](#build-your-own-core)) |
+| **ISA** | RV32IMAC + Zicsr + Zba/Zbb/Zbs + Zkr + Sdtrig + PAC (custom-0) + MTE (custom-1) + GXF (custom-2); each optional ([build your own core](#build-your-own-core)) |
 | **Privilege** | M-mode + U-mode (trap entry/MRET, privilege enforcement) + orthogonal guarded (`G`) flag |
 | **PMP** | 4 entries by default, up to 16 — TOR, NA4, NAPOT modes; lock bit; U-mode enforcement; APRR mask + SPRR remap overlay |
-| **CSRs** | seed, mseccfg(h), mstatus, misa, mie, mip, mtvec, mcounteren, mcountinhibit, mcycle(h), minstret(h), cycle/time/instret(h), mepc, mcause, mtval, mscratch, pmpcfg0–3, pmpaddr0–15, pac_ia_key0–3, pac_da_key0–3, ktrr_base, ktrr_limit, ktrr_lock, mte_ctrl, mte_seed, mte_status, mte_fault_addr, aprr, aprr1–3, sprr, gxf_vec, gxf_ret, gxf_ctrl, gxf_tvec, gxf_epc, gxf_cause, gxf_tval |
+| **CSRs** | seed, mseccfg(h), tselect, tdata1–3, tinfo, tcontrol, mstatus, misa, mie, mip, mtvec, mcounteren, mcountinhibit, mcycle(h), minstret(h), cycle/time/instret(h), mepc, mcause, mtval, mscratch, pmpcfg0–3, pmpaddr0–15, pac_ia_key0–3, pac_da_key0–3, ktrr_base, ktrr_limit, ktrr_lock, mte_ctrl, mte_seed, mte_status, mte_fault_addr, aprr, aprr1–3, sprr, gxf_vec, gxf_ret, gxf_ctrl, gxf_tvec, gxf_epc, gxf_cause, gxf_tval |
 | **Memory** | 64 KiB IMEM + 64 KiB DMEM (Harvard) |
 | **I/O** | UART (TX/RX via DPI-C) |
 
@@ -61,6 +61,7 @@ CSRs trap as illegal instructions, and `misa` reports what is there.
 | `ENABLE_ZBS` | 1 | single-bit `bset`/`bclr`/`binv`/`bext` and their immediate forms |
 | `ENABLE_C` | 1 | compressed instructions (Zca): 16-bit forms, IALIGN 16 |
 | `ENABLE_ZKR` | 1 | entropy source: the `seed` CSR (SoC pins; Top has a simulation model), U-mode access via `mseccfg.USEED` |
+| `ENABLE_SDTRIG` | 1 | two address triggers (Sdtrig, `mcontrol6`): execute/load/store breakpoints for M-mode debuggers; inert while G = 1 |
 
 Ready-made profiles live in `configs/`. Size and depth from `make synth-top CONFIG=...` (2-input
 gates and flops, the MTE tag RAM counted as flops; relative numbers, not a real library):

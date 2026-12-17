@@ -63,6 +63,9 @@
 #ifndef CFG_ZKR
 #define CFG_ZKR 1
 #endif
+#ifndef CFG_SDTRIG
+#define CFG_SDTRIG 1
+#endif
 #define CLINT_MTIMECMP_LO (*(volatile uint32_t *)0x02004000)
 #define CLINT_MTIMECMP_HI (*(volatile uint32_t *)0x02004004)
 
@@ -284,6 +287,11 @@ int main(void) {
     PROBE("  csrrw seed",      CFG_ZKR, "csrrw t0, 0x015, x0");
     PROBE("  csrr seed",       0,       "csrr t0, 0x015");
     CSR(0x747, CFG_ZKR); CSR(0x757, CFG_ZKR);
+
+    // Sdtrig: the six trigger CSRs exist with it (their behaviour is sdtrig_test's).
+    print("[SDTRIG]\n");
+    CSR(0x7A0, CFG_SDTRIG); CSR(0x7A1, CFG_SDTRIG); CSR(0x7A2, CFG_SDTRIG);
+    CSR(0x7A3, CFG_SDTRIG); CSR(0x7A4, CFG_SDTRIG); CSR(0x7A5, CFG_SDTRIG);
 
     // PAC (custom-0). Present: the sign ops run (an AUT would fault on a mismatch, cause 18,
     // which pac_test covers). Absent: sign and auth, both keys, all trap.
